@@ -1,0 +1,407 @@
+package com.lunara.tracker.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.lunara.tracker.domain.CosmicReading
+import com.lunara.tracker.model.UserProfile
+import com.lunara.tracker.ui.theme.LunaraColors
+import java.time.LocalDate
+
+private val CosmosLanguages = listOf("English", "Hindi", "Spanish")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CosmosScreen(
+    userProfile: UserProfile,
+    cosmicReading: CosmicReading,
+    onSaveProfile: (UserProfile) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var name by remember(userProfile) { mutableStateOf(userProfile.name) }
+    var birthdayIso by remember(userProfile) { mutableStateOf(userProfile.birthdayIso) }
+    var birthLocation by remember(userProfile) { mutableStateOf(userProfile.birthLocation) }
+    var email by remember(userProfile) { mutableStateOf(userProfile.email) }
+    var language by remember(userProfile) { mutableStateOf(userProfile.language.ifBlank { "English" }) }
+    var savedNotice by remember(userProfile) { mutableStateOf(false) }
+
+    val trimmedBirthday = birthdayIso.trim()
+    val birthdayValid = trimmedBirthday.isEmpty() ||
+        runCatching { LocalDate.parse(trimmedBirthday) }.isSuccess
+
+    val hasChanges = name.trim() != userProfile.name ||
+        trimmedBirthday != userProfile.birthdayIso ||
+        birthLocation.trim() != userProfile.birthLocation ||
+        email.trim() != userProfile.email ||
+        language != userProfile.language
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(LunaraColors.MoonCream),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Cosmos",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = LunaraColors.IndigoDeep
+                    )
+                    Text(
+                        text = "Personal type, zodiac & daily horoscope",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LunaraColors.InkSecondary
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = LunaraColors.IndigoNight,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+
+        item {
+            PersonalTypeCard(cosmicReading = cosmicReading)
+        }
+
+        item {
+            DailyHoroscopeCard(cosmicReading = cosmicReading)
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+                border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PersonOutline,
+                            contentDescription = null,
+                            tint = LunaraColors.IndigoDeep
+                        )
+                        Text(
+                            text = "Cosmic Profile",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = LunaraColors.InkPrimary
+                        )
+                    }
+
+                    val fieldColors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = LunaraColors.IndigoNight,
+                        unfocusedBorderColor = LunaraColors.OutlineSoft,
+                        focusedLabelColor = LunaraColors.IndigoNight,
+                        cursorColor = LunaraColors.IndigoNight
+                    )
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            savedNotice = false
+                        },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors
+                    )
+
+                    OutlinedTextField(
+                        value = birthdayIso,
+                        onValueChange = {
+                            birthdayIso = it
+                            savedNotice = false
+                        },
+                        label = { Text("Birthday (YYYY-MM-DD)") },
+                        placeholder = { Text("1996-05-14") },
+                        singleLine = true,
+                        isError = !birthdayValid,
+                        supportingText = if (!birthdayValid) {
+                            { Text("Use YYYY-MM-DD format, e.g. 1996-05-14") }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors
+                    )
+
+                    OutlinedTextField(
+                        value = birthLocation,
+                        onValueChange = {
+                            birthLocation = it
+                            savedNotice = false
+                        },
+                        label = { Text("Birth Location") },
+                        placeholder = { Text("City, Country") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors
+                    )
+
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = {
+                            email = it
+                            savedNotice = false
+                        },
+                        label = { Text("Email") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Reading Language",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = LunaraColors.InkPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CosmosLanguages.forEach { lang ->
+                                val selected = language.equals(lang, ignoreCase = true)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        language = lang
+                                        savedNotice = false
+                                    },
+                                    label = { Text(lang) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = LunaraColors.IndigoNight,
+                                        selectedLabelColor = Color.White,
+                                        containerColor = LunaraColors.SurfaceSubtle,
+                                        labelColor = LunaraColors.InkPrimary
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            onSaveProfile(
+                                UserProfile(
+                                    name = name.trim(),
+                                    birthdayIso = trimmedBirthday,
+                                    birthLocation = birthLocation.trim(),
+                                    email = email.trim(),
+                                    language = language
+                                )
+                            )
+                            savedNotice = true
+                        },
+                        enabled = birthdayValid && (hasChanges || !savedNotice),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+                    ) {
+                        Text(if (savedNotice && !hasChanges) "Profile Saved" else "Save Cosmic Profile")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonalTypeCard(cosmicReading: CosmicReading) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.IndigoDeep)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            LunaraColors.IndigoDeep,
+                            LunaraColors.IndigoNight,
+                            LunaraColors.IndigoMid
+                        )
+                    )
+                )
+                .padding(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = LunaraColors.LunarGold.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, LunaraColors.LunarGold.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = cosmicReading.zodiacLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LunaraColors.LunarGold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                    cosmicReading.zodiac?.let { sign ->
+                        Surface(
+                            color = LunaraColors.StarGlow.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, LunaraColors.StarGlow.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "${sign.element} Element",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LunaraColors.StarGlow,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "PERSONAL TYPE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LunaraColors.StarGlow.copy(alpha = 0.8f)
+                )
+                Text(
+                    text = cosmicReading.personalType.title,
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = LunaraColors.LunarGold
+                )
+                Text(
+                    text = cosmicReading.personalType.summary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White.copy(alpha = 0.9f)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DailyHoroscopeCard(cosmicReading: CosmicReading) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.NightsStay,
+                    contentDescription = null,
+                    tint = LunaraColors.IndigoNight
+                )
+                Text(
+                    text = "Daily Horoscope",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = LunaraColors.InkPrimary
+                )
+            }
+
+            Text(
+                text = cosmicReading.dailyHoroscope,
+                style = MaterialTheme.typography.bodyLarge,
+                color = LunaraColors.InkPrimary
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = LunaraColors.IndigoTint,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = "Focus: ${cosmicReading.energyFocus}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LunaraColors.IndigoDeep,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                Surface(
+                    color = LunaraColors.LunarGold.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = "Color: ${cosmicReading.luckyColor}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LunaraColors.IndigoDeep,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
