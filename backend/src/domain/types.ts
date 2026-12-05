@@ -1,0 +1,54 @@
+import type { LocalDate } from './date.js';
+import type { PartnerForecast } from './forecast.js';
+
+export interface PeriodRecord {
+  id: string;
+  ownerId: string;
+  startsOn: LocalDate;
+  endsOn: LocalDate | null;
+  revision: number;
+  deleted: boolean;
+}
+
+export interface PeriodUpsertInput {
+  id: string;
+  ownerId: string;
+  startsOn: LocalDate;
+  endsOn: LocalDate | null;
+  expectedRevision: number;
+  deleted: boolean;
+}
+
+export type PeriodUpsertResult =
+  | { status: 'created'; period: PeriodRecord }
+  | { status: 'updated'; period: PeriodRecord }
+  | { status: 'conflict'; current: PeriodRecord | null }
+  | { status: 'overlap' }
+  | { status: 'deletion_pending' };
+
+export interface ShareRecord {
+  id: string;
+  ownerId: string;
+  partnerId: string | null;
+  expiresAt: string;
+  showWindow: boolean;
+  supportRequest: string | null;
+  revokedAt: string | null;
+}
+
+export interface SharedViewResult {
+  id: string;
+  forecast: PartnerForecast | null;
+  supportRequest: string | null;
+}
+
+export interface DeletionRecord {
+  ownerId: string;
+  requestedAt: string;
+}
+
+export interface ExportResult {
+  bucket: string;
+  objectPath: string;
+  expiresAt: string;
+}

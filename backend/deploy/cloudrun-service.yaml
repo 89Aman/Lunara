@@ -1,0 +1,54 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: period-tracker-api
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "5"
+        run.googleapis.com/cpu-throttling: "true"
+    spec:
+      serviceAccountName: tracker-api-sa@PROJECT_ID.iam.gserviceaccount.com
+      containerConcurrency: 40
+      timeoutSeconds: 30
+      containers:
+        - image: REGION-docker.pkg.dev/PROJECT_ID/tracker-backend/period-tracker-api@sha256:REPLACE_WITH_DIGEST
+          ports:
+            - containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: DB_POOL_MAX
+              value: "10"
+            - name: SUPABASE_URL
+              value: https://YOUR_PROJECT_REF.supabase.co
+            - name: SUPABASE_JWT_AUDIENCE
+              value: authenticated
+            - name: EXPORT_BUCKET
+              value: tracker-exports
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: tracker-api-database-url
+                  key: latest
+            - name: SUPABASE_SERVICE_ROLE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: tracker-storage-worker-key
+                  key: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080

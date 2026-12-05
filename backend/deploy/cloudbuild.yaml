@@ -1,0 +1,49 @@
+substitutions:
+  _REGION: us-central1
+  _REPOSITORY: tracker-backend
+  _IMAGE_NAME: period-tracker-api
+  _SERVICE_NAME: period-tracker-api
+  _CLEANUP_JOB_NAME: period-tracker-cleanup
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build-image
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    id: push-image
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: resolve-digest-and-deploy
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        DIGEST=$(gcloud artifacts docker images describe \
+          "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}" \
+          --format='value(image_summary.digest)')
+        IMMUTABLE_IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}@${DIGEST}"
+        echo "Deploying immutable image: ${IMMUTABLE_IMAGE}"
+
+        gcloud run deploy "${_SERVICE_NAME}" \
+          --region="${_REGION}" \
+          --image="${IMMUTABLE_IMAGE}" \
+          --allow-unauthenticated \
+          --no-traffic \
+          --tag=canary
+
+        gcloud run jobs update "${_CLEANUP_JOB_NAME}" \
+          --region="${_REGION}" \
+          --image="${IMMUTABLE_IMAGE}"
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}

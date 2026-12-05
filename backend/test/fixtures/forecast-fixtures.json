@@ -1,0 +1,93 @@
+[
+  {
+    "name": "insufficient_history_three_starts",
+    "starts": ["2026-01-01", "2026-01-29", "2026-02-26"],
+    "expected": {
+      "status": "insufficient_history",
+      "requiredStarts": 4,
+      "observedStarts": 3,
+      "startsNeeded": 1,
+      "observedIntervals": 2
+    }
+  },
+  {
+    "name": "uneven_intervals_four_starts",
+    "starts": ["2026-01-01", "2026-01-27", "2026-02-28", "2026-03-29"],
+    "expected": {
+      "status": "ready",
+      "latestStartOn": "2026-03-29",
+      "predictedStartOn": "2026-04-27",
+      "windowStartOn": "2026-04-24",
+      "windowEndOn": "2026-04-30",
+      "medianIntervalDays": 29,
+      "shortestIntervalDays": 26,
+      "longestIntervalDays": 32,
+      "observedStarts": 4,
+      "observedIntervals": 3
+    }
+  },
+  {
+    "name": "leap_day_2024_boundary",
+    "starts": ["2024-01-01", "2024-01-30", "2024-02-29", "2024-03-29"],
+    "expected": {
+      "status": "ready",
+      "latestStartOn": "2024-03-29",
+      "predictedStartOn": "2024-04-27",
+      "windowStartOn": "2024-04-27",
+      "windowEndOn": "2024-04-28",
+      "medianIntervalDays": 29,
+      "shortestIntervalDays": 29,
+      "longestIntervalDays": 30,
+      "observedStarts": 4,
+      "observedIntervals": 3
+    }
+  },
+  {
+    "name": "even_interval_count_rounds_half_up",
+    "starts": [
+      "2025-10-01",
+      "2025-10-29",
+      "2025-11-27",
+      "2025-12-27",
+      "2026-01-24"
+    ],
+    "expected": {
+      "status": "ready",
+      "latestStartOn": "2026-01-24",
+      "predictedStartOn": "2026-02-22",
+      "windowStartOn": "2026-02-21",
+      "windowEndOn": "2026-02-23",
+      "medianIntervalDays": 29,
+      "shortestIntervalDays": 28,
+      "longestIntervalDays": 30,
+      "observedStarts": 5,
+      "observedIntervals": 4
+    }
+  },
+  {
+    "name": "more_than_seven_starts_uses_latest_seven_only",
+    "starts": [
+      "2025-01-01",
+      "2025-02-15",
+      "2025-04-01",
+      "2025-04-29",
+      "2025-05-27",
+      "2025-06-24",
+      "2025-07-22",
+      "2025-08-19",
+      "2025-09-16"
+    ],
+    "expected": {
+      "status": "ready",
+      "latestStartOn": "2025-09-16",
+      "predictedStartOn": "2025-10-14",
+      "windowStartOn": "2025-10-14",
+      "windowEndOn": "2025-10-14",
+      "medianIntervalDays": 28,
+      "shortestIntervalDays": 28,
+      "longestIntervalDays": 28,
+      "observedStarts": 7,
+      "observedIntervals": 6
+    }
+  }
+]

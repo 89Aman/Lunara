@@ -1,0 +1,40 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: period-tracker-cleanup
+spec:
+  template:
+    spec:
+      taskCount: 1
+      template:
+        spec:
+          serviceAccountName: tracker-cleanup-sa@PROJECT_ID.iam.gserviceaccount.com
+          maxRetries: 3
+          timeoutSeconds: 300
+          containers:
+            - image: REGION-docker.pkg.dev/PROJECT_ID/tracker-backend/period-tracker-api@sha256:REPLACE_WITH_DIGEST
+              command: ["node"]
+              args: ["dist/jobs/cleanup.js"]
+              env:
+                - name: NODE_ENV
+                  value: production
+                - name: SUPABASE_URL
+                  value: https://YOUR_PROJECT_REF.supabase.co
+                - name: EXPORT_BUCKET
+                  value: tracker-exports
+                - name: EXPORT_TTL_HOURS
+                  value: "24"
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: tracker-cleanup-database-url
+                      key: latest
+                - name: SUPABASE_SERVICE_ROLE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: tracker-cleanup-service-role-key
+                      key: latest
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
