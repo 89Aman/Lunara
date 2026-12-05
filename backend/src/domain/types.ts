@@ -1,5 +1,5 @@
 import type { LocalDate } from './date.js';
-import type { PartnerForecast } from './forecast.js';
+import type { OwnerForecast, PartnerForecast } from './forecast.js';
 
 export interface PeriodRecord {
   id: string;
@@ -74,4 +74,12 @@ export interface ExportResult {
   bucket: string;
   objectPath: string;
   expiresAt: string;
+}
+
+export interface OwnerBootstrapData {
+  onboarding: OnboardingState;
+  periods: PeriodRecord[];
+  forecast: OwnerForecast;
+  carePreferences: CarePreferences;
+  shares: ShareRecord[];
 }

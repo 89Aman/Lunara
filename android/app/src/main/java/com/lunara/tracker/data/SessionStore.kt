@@ -90,6 +90,7 @@ class SessionStore(
 
     private val sessionKey = stringPreferencesKey("encrypted_auth_session_v1")
     private val ownerCacheKey = stringPreferencesKey("owner_cache_v1")
+    private val pkceVerifierKey = stringPreferencesKey("pkce_verifier_v1")
 
     val sessionFlow: Flow<AuthSession?> = context.lunaraDataStore.data.map { prefs ->
         val raw = prefs[sessionKey] ?: return@map null
@@ -119,10 +120,24 @@ class SessionStore(
         }
     }
 
+    suspend fun savePkceVerifier(verifier: String) {
+        context.lunaraDataStore.edit { prefs ->
+            prefs[pkceVerifierKey] = cipher.encrypt(verifier)
+        }
+    }
+
+    suspend fun consumePkceVerifier(): String? {
+        val prefs = context.lunaraDataStore.data.first()
+        val encrypted = prefs[pkceVerifierKey] ?: return null
+        context.lunaraDataStore.edit { it.remove(pkceVerifierKey) }
+        return cipher.decrypt(encrypted)
+    }
+
     suspend fun clearAll() {
         context.lunaraDataStore.edit { prefs ->
             prefs.remove(sessionKey)
             prefs.remove(ownerCacheKey)
+            prefs.remove(pkceVerifierKey)
         }
     }
 }

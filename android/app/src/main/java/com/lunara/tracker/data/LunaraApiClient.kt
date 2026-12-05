@@ -3,6 +3,7 @@ package com.lunara.tracker.data
 import com.lunara.tracker.model.CarePreferences
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.model.OnboardingState
+import com.lunara.tracker.model.OwnerBootstrap
 import com.lunara.tracker.model.OwnerForecast
 import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.model.ShareRecord
@@ -87,6 +88,11 @@ class LunaraApiClient(
         "Accept" to "application/json",
         "Content-Type" to "application/json; charset=utf-8"
     )
+
+    suspend fun getBootstrap(accessToken: String): ApiResult<OwnerBootstrap> =
+        executeJson("GET", "/v1/bootstrap", accessToken, null) { body ->
+            json.decodeFromString<OwnerBootstrap>(body)
+        }
 
     suspend fun getOnboarding(accessToken: String): ApiResult<OnboardingState> =
         executeJson("GET", "/v1/onboarding", accessToken, null) { body ->

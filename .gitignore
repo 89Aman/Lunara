@@ -11,3 +11,16 @@ node_modules/
 local.properties
 *.jks
 *.keystore
+*.key
+*.pem
+*.crt
+*.p12
+*.bac
+*.bak
+*.db*
+.impeccable/
+.gemini/
+.claude/
+.agents/
+.vscode/
+releases/

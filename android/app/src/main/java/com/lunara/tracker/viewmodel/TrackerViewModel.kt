@@ -102,13 +102,104 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         restoreSession()
     }
 
-    fun handleIncomingInviteUri(uri: Uri?) {
+    fun handleIncomingUri(uri: Uri?) {
         if (uri == null) return
+        if (uri.scheme == "lunara" && uri.host == "auth") {
+            handleAuthCallback(uri)
+            return
+        }
         val token = extractInviteToken(uri) ?: return
         _uiState.update { it.copy(pendingInviteToken = token) }
         if (_uiState.value.authStep == AuthStep.AUTHENTICATED) {
             redeemInviteToken(token)
         }
+    }
+
+    suspend fun prepareGoogleSignInUrl(): String {
+        val (verifier, challenge) = authClient.generatePkcePair()
+        sessionStore.savePkceVerifier(verifier)
+        _uiState.update { it.copy(authError = null, authInfo = null) }
+        return authClient.buildGoogleOAuthUrl(challenge)
+    }
+
+    private fun handleAuthCallback(uri: Uri) {
+        val fragmentParams = parseQueryParams(uri.fragment)
+        val errorDesc = uri.getQueryParameter("error_description")
+            ?: fragmentParams["error_description"]
+            ?: uri.getQueryParameter("error")
+            ?: fragmentParams["error"]
+        if (!errorDesc.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    authLoading = false,
+                    authStep = AuthStep.ENTER_EMAIL,
+                    authError = errorDesc.replace('+', ' ')
+                )
+            }
+            return
+        }
+
+        val code = uri.getQueryParameter("code") ?: fragmentParams["code"]
+        val tokenHash = uri.getQueryParameter("token_hash") ?: fragmentParams["token_hash"]
+        val type = uri.getQueryParameter("type") ?: fragmentParams["type"] ?: "magiclink"
+        val accessToken = fragmentParams["access_token"] ?: uri.getQueryParameter("access_token")
+        val refreshToken = fragmentParams["refresh_token"] ?: uri.getQueryParameter("refresh_token") ?: ""
+        val expiresIn = (fragmentParams["expires_in"] ?: uri.getQueryParameter("expires_in"))?.toLongOrNull() ?: 3600L
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            val res: AuthResult<AuthSession> = when {
+                !code.isNullOrBlank() -> {
+                    val verifier = sessionStore.consumePkceVerifier()
+                    if (verifier.isNullOrBlank()) {
+                        AuthResult.Failure("Sign-in session expired. Please try Google sign-in again.")
+                    } else {
+                        authClient.exchangePkceCode(code, verifier)
+                    }
+                }
+                !tokenHash.isNullOrBlank() -> authClient.verifyTokenHash(tokenHash, type)
+                !accessToken.isNullOrBlank() -> authClient.completeImplicitSession(accessToken, refreshToken, expiresIn)
+                else -> AuthResult.Failure("Missing sign-in credentials in callback.")
+            }
+
+            when (res) {
+                is AuthResult.Success -> {
+                    sessionStore.saveSession(res.value)
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authStep = AuthStep.AUTHENTICATED,
+                            session = res.value,
+                            authError = null,
+                            authInfo = null,
+                            requiresReauthForDeletion = false
+                        )
+                    }
+                    refreshOwnerData()
+                    _uiState.value.pendingInviteToken?.let { redeemInviteToken(it) }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authStep = AuthStep.ENTER_EMAIL,
+                            authError = res.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseQueryParams(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return raw.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) return@mapNotNull null
+            val k = Uri.decode(pair.substring(0, idx))
+            val v = Uri.decode(pair.substring(idx + 1))
+            k to v
+        }.toMap()
     }
 
     private fun restoreSession() {
@@ -226,7 +317,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                         it.copy(
                             authLoading = false,
                             authStep = AuthStep.VERIFY_OTP,
-                            authInfo = "Enter the verification code sent to $trimmed."
+                            authInfo = "Tap the sign-in link sent to $trimmed. Lunara will open and sign you in automatically."
                         )
                     }
                 }
@@ -297,60 +388,39 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(syncLoading = true, syncError = null, today = LocalDate.now()) }
 
-            val onboardingRes = withValidToken { apiClient.getOnboarding(it) }
-            if (onboardingRes is ApiResult.DeletionPending) {
-                _uiState.update {
-                    it.copy(syncLoading = false, deletionPending = true, onboardingLoaded = true)
+            when (val res = withValidToken { apiClient.getBootstrap(it) }) {
+                is ApiResult.Success -> {
+                    val data = res.data
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            syncError = null,
+                            onboarding = data.onboarding,
+                            onboardingLoaded = true,
+                            periods = data.periods,
+                            forecast = data.forecast,
+                            carePreferences = data.carePreferences,
+                            shares = data.shares,
+                            deletionPending = false
+                        )
+                    }
+                    persistOwnerCache()
                 }
-                return@launch
-            }
-            if (onboardingRes is ApiResult.NetworkError || onboardingRes is ApiResult.Error) {
-                val msg = when (onboardingRes) {
-                    is ApiResult.NetworkError -> onboardingRes.message
-                    is ApiResult.Error -> onboardingRes.message
+                is ApiResult.DeletionPending -> {
+                    _uiState.update {
+                        it.copy(syncLoading = false, deletionPending = true, onboardingLoaded = true)
+                    }
                 }
-                _uiState.update { it.copy(syncLoading = false, syncError = msg) }
-                return@launch
-            }
-            if (onboardingRes !is ApiResult.Success) {
-                _uiState.update { it.copy(syncLoading = false) }
-                return@launch
-            }
-
-            val onboarding = onboardingRes.data
-            val periodsRes = withValidToken { apiClient.getPeriods(it) }
-            val forecastRes = withValidToken { apiClient.getForecast(it) }
-            val carePrefsRes = withValidToken { apiClient.getCarePreferences(it) }
-            val sharesRes = withValidToken { apiClient.getShares(it) }
-
-            val periods = (periodsRes as? ApiResult.Success)?.data ?: _uiState.value.periods
-            val forecast = (forecastRes as? ApiResult.Success)?.data
-                ?: CycleForecastEngine.compute(periods, onboarding.usualCycleLength)
-            val carePrefs = (carePrefsRes as? ApiResult.Success)?.data ?: _uiState.value.carePreferences
-            val shares = (sharesRes as? ApiResult.Success)?.data ?: _uiState.value.shares
-
-            val anyError = listOf(periodsRes, forecastRes, carePrefsRes, sharesRes).firstNotNullOfOrNull { res ->
-                when (res) {
-                    is ApiResult.NetworkError -> res.message
-                    is ApiResult.Error -> res.message
-                    else -> null
+                is ApiResult.NetworkError -> {
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                }
+                else -> {
+                    _uiState.update { it.copy(syncLoading = false) }
                 }
             }
-
-            _uiState.update {
-                it.copy(
-                    syncLoading = false,
-                    syncError = anyError,
-                    onboarding = onboarding,
-                    onboardingLoaded = true,
-                    periods = periods,
-                    forecast = forecast,
-                    carePreferences = carePrefs,
-                    shares = shares,
-                    deletionPending = false
-                )
-            }
-            persistOwnerCache()
         }
     }
 

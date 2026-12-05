@@ -125,3 +125,12 @@ data class OwnerCacheState(
     val forecast: OwnerForecast? = null,
     val carePreferences: CarePreferences = CarePreferences()
 )
+
+@Serializable
+data class OwnerBootstrap(
+    val onboarding: OnboardingState,
+    val periods: List<PeriodRecord> = emptyList(),
+    val forecast: OwnerForecast,
+    val carePreferences: CarePreferences = CarePreferences(),
+    val shares: List<ShareRecord> = emptyList()
+)

@@ -18,6 +18,7 @@ import type {
 } from '../domain/types.js';
 import type {
   OnboardingCompleteResult,
+  OwnerBootstrapResult,
   OwnerExportSnapshot,
   SharedCareReadResult,
   SharedReadResult,
@@ -74,6 +75,53 @@ export class InMemoryTrackerRepository implements TrackerRepository {
 
   async isDeletionPending(ownerId: string): Promise<boolean> {
     return this.deletions.has(ownerId);
+  }
+
+  async getOwnerBootstrap(ownerId: string): Promise<OwnerBootstrapResult> {
+    if (this.deletions.has(ownerId)) {
+      return { status: 'deletion_pending' };
+    }
+
+    const profile = this.profiles.get(ownerId);
+    const onboarding: OnboardingState = {
+      completed: profile?.onboardingCompletedAt != null,
+      usualCycleLength: profile?.usualCycleLength ?? null
+    };
+    const periods = Array.from(this.periods.values())
+      .filter((p) => p.ownerId === ownerId)
+      .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn) || a.id.localeCompare(b.id));
+    const starts = periods
+      .filter((p) => !p.deleted)
+      .slice(0, FORECAST_MAX_STARTS)
+      .map((p) => p.startsOn);
+    const forecast = computeForecast(starts, onboarding.usualCycleLength);
+    const carePreferences: CarePreferences = {
+      hiddenCategories: [...(this.carePreferences.get(ownerId) ?? [])]
+    };
+    const shares = Array.from(this.shares.values())
+      .filter((s) => s.ownerId === ownerId && s.revokedAt === null)
+      .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+      .map((s) => ({
+        id: s.id,
+        ownerId: s.ownerId,
+        partnerId: s.partnerId,
+        expiresAt: s.expiresAt,
+        showWindow: s.showWindow,
+        showCare: s.showCare,
+        supportRequest: s.supportRequest,
+        revokedAt: s.revokedAt
+      }));
+
+    return {
+      status: 'ok',
+      data: {
+        onboarding,
+        periods,
+        forecast,
+        carePreferences,
+        shares
+      }
+    };
   }
 
   async getOnboarding(

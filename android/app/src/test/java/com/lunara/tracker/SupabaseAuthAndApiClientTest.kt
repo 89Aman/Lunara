@@ -28,7 +28,7 @@ class SupabaseAuthAndApiClientTest {
     fun sendAndVerifyEmailOtpReturnsSession() = runTest {
         val transport = FakeHttpTransport { req ->
             when {
-                req.url.endsWith("/auth/v1/otp") -> HttpResponse(200, "{}")
+                req.url.contains("/auth/v1/otp") -> HttpResponse(200, "{}")
                 req.url.endsWith("/auth/v1/verify") -> HttpResponse(
                     200,
                     """{"access_token":"tok_123","refresh_token":"ref_456","expires_in":3600,"user":{"id":"11111111-1111-4111-8111-111111111111","email":"owner@example.com"}}"""
@@ -101,5 +101,68 @@ class SupabaseAuthAndApiClientTest {
         revoked = true
         val revokedRes = api.getSharedCare("partner_tok", "33333333-3333-4333-8333-333333333333")
         assertTrue(revokedRes is ApiResult.NotFound)
+    }
+
+    @Test
+    fun getBootstrapParsesBatchedOwnerPayload() = runTest {
+        val transport = FakeHttpTransport { req ->
+            assertTrue(req.url.endsWith("/v1/bootstrap"))
+            HttpResponse(
+                200,
+                """{"onboarding":{"completed":true,"usualCycleLength":28},"periods":[{"id":"22222222-2222-4222-8222-222222222222","ownerId":"11111111-1111-4111-8111-111111111111","startsOn":"2026-04-01","endsOn":null,"revision":1,"deleted":false}],"forecast":{"status":"ready","latestStartOn":"2026-04-01","predictedStartOn":"2026-04-29","windowStartOn":null,"windowEndOn":null,"medianIntervalDays":28,"shortestIntervalDays":null,"longestIntervalDays":null,"observedStarts":1,"observedIntervals":0},"carePreferences":{"hiddenCategories":["heat"]},"shares":[]}"""
+            )
+        }
+        val api = LunaraApiClient("https://api.lunara.app", transport)
+        val res = api.getBootstrap("tok_123")
+        assertTrue(res is ApiResult.Success)
+        val bootstrap = (res as ApiResult.Success).data
+        assertTrue(bootstrap.onboarding.completed)
+        assertEquals(28, bootstrap.onboarding.usualCycleLength)
+        assertEquals(1, bootstrap.periods.size)
+        assertEquals("2026-04-29", bootstrap.forecast.predictedStartOn)
+        assertEquals(listOf("heat"), bootstrap.carePreferences.hiddenCategories)
+    }
+
+    @Test
+    fun sendEmailOtpIncludesAppRedirectAndGooglePkceExchangeWorks() = runTest {
+        val transport = FakeHttpTransport { req ->
+            when {
+                req.url.contains("/auth/v1/otp") -> {
+                    assertTrue(req.url.contains("redirect_to=lunara%3A%2F%2Fauth%2Fcallback"))
+                    assertTrue(req.body?.contains("lunara://auth/callback") == true)
+                    HttpResponse(200, "{}")
+                }
+                req.url.endsWith("/auth/v1/token?grant_type=pkce") -> HttpResponse(
+                    200,
+                    """{"access_token":"g_tok","refresh_token":"g_ref","expires_in":3600,"user":{"id":"11111111-1111-4111-8111-111111111111","email":"g@example.com"}}"""
+                )
+                req.url.endsWith("/auth/v1/user") -> HttpResponse(
+                    200,
+                    """{"id":"11111111-1111-4111-8111-111111111111","email":"imp@example.com"}"""
+                )
+                else -> HttpResponse(404, "{}")
+            }
+        }
+        val auth = SupabaseAuthClient(
+            supabaseUrl = "https://example.supabase.co",
+            supabaseAnonKey = "anon-key",
+            transport = transport,
+            clockEpochSeconds = { 1_700_000_000L }
+        )
+
+        assertTrue(auth.sendEmailOtp("owner@example.com") is AuthResult.Success)
+        val (verifier, challenge) = auth.generatePkcePair()
+        val oauthUrl = auth.buildGoogleOAuthUrl(challenge)
+        assertTrue(oauthUrl.contains("provider=google"))
+        assertTrue(oauthUrl.contains("redirect_to=lunara%3A%2F%2Fauth%2Fcallback"))
+        assertTrue(oauthUrl.contains("code_challenge_method=S256"))
+
+        val pkceRes = auth.exchangePkceCode("auth_code_1", verifier)
+        assertTrue(pkceRes is AuthResult.Success)
+        assertEquals("g@example.com", (pkceRes as AuthResult.Success).value.email)
+
+        val impRes = auth.completeImplicitSession("imp_tok", "imp_ref", 3600L)
+        assertTrue(impRes is AuthResult.Success)
+        assertEquals("imp@example.com", (impRes as AuthResult.Success).value.email)
     }
 }

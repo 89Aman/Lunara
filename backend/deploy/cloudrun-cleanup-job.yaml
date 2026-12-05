@@ -10,14 +10,16 @@ spec:
         spec:
           serviceAccountName: tracker-cleanup-sa@PROJECT_ID.iam.gserviceaccount.com
           maxRetries: 3
-          timeoutSeconds: 300
+          timeoutSeconds: 120
           containers:
-            - image: REGION-docker.pkg.dev/PROJECT_ID/tracker-backend/period-tracker-api@sha256:REPLACE_WITH_DIGEST
+            - image: asia-northeast1-docker.pkg.dev/PROJECT_ID/tracker-backend/period-tracker-api@sha256:REPLACE_WITH_DIGEST
               command: ["node"]
               args: ["dist/jobs/cleanup.js"]
               env:
                 - name: NODE_ENV
                   value: production
+                - name: LOG_LEVEL
+                  value: warn
                 - name: SUPABASE_URL
                   value: https://YOUR_PROJECT_REF.supabase.co
                 - name: EXPORT_BUCKET
@@ -32,7 +34,7 @@ spec:
                 - name: SUPABASE_SERVICE_ROLE_KEY
                   valueFrom:
                     secretKeyRef:
-                      name: tracker-cleanup-service-role-key
+                      name: supabase-service-role-key
                       key: latest
               resources:
                 limits:

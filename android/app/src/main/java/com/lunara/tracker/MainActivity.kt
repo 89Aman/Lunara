@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        viewModel.handleIncomingInviteUri(intent?.data)
+        viewModel.handleIncomingUri(intent?.data)
         setContent {
             LunaraTheme {
                 LunaraApp(viewModel = viewModel)
@@ -28,6 +28,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        viewModel.handleIncomingInviteUri(intent.data)
+        viewModel.handleIncomingUri(intent.data)
     }
 }

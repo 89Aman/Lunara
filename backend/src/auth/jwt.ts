@@ -52,7 +52,12 @@ export interface TokenVerifier {
 export function createSupabaseJwtVerifier(options: JwtVerifierOptions): TokenVerifier {
   const keyResolver =
     options.keyResolver ??
-    (options.jwksUrl ? createRemoteJWKSet(new URL(options.jwksUrl)) : undefined);
+    (options.jwksUrl
+      ? createRemoteJWKSet(new URL(options.jwksUrl), {
+          cacheMaxAge: 600_000,
+          cooldownDuration: 30_000
+        })
+      : undefined);
 
   if (!keyResolver) {
     throw new Error('Either jwksUrl or keyResolver must be provided to createSupabaseJwtVerifier');
@@ -62,43 +67,62 @@ export function createSupabaseJwtVerifier(options: JwtVerifierOptions): TokenVer
   const clockTolerance = options.clockToleranceSeconds ?? 5;
   const requireEmailVerified = options.requireEmailVerified ?? true;
 
-  function extractLatestOtpAmrTimestamp(payload: Record<string, unknown>): number | null {
+  function isGoogleProvider(payload: Record<string, unknown>): boolean {
+    const appMetadata = payload['app_metadata'];
+    if (typeof appMetadata !== 'object' || appMetadata === null) {
+      return false;
+    }
+    const meta = appMetadata as Record<string, unknown>;
+    if (meta['provider'] === 'google') {
+      return true;
+    }
+    const providers = meta['providers'];
+    return Array.isArray(providers) && providers.includes('google');
+  }
+
+  function extractLatestTrustedAmrTimestamp(payload: Record<string, unknown>): number | null {
     const rawAmr = payload['amr'];
     if (!Array.isArray(rawAmr)) {
       return null;
     }
 
-    let latestOtpTimestamp: number | null = null;
+    const googleProvider = isGoogleProvider(payload);
+    let latestTrustedTimestamp: number | null = null;
     for (const entry of rawAmr) {
       if (typeof entry !== 'object' || entry === null) {
         continue;
       }
       const record = entry as Record<string, unknown>;
-      if (record['method'] !== 'otp') {
+      const method = record['method'];
+      const isTrustedMethod =
+        method === 'otp' ||
+        method === 'magiclink' ||
+        (method === 'oauth' && googleProvider);
+      if (!isTrustedMethod) {
         continue;
       }
       const ts = record['timestamp'];
       if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
         const floored = Math.floor(ts);
-        if (latestOtpTimestamp === null || floored > latestOtpTimestamp) {
-          latestOtpTimestamp = floored;
+        if (latestTrustedTimestamp === null || floored > latestTrustedTimestamp) {
+          latestTrustedTimestamp = floored;
         }
       }
     }
 
-    return latestOtpTimestamp;
+    return latestTrustedTimestamp;
   }
 
   function extractAuthTime(
     payload: Record<string, unknown>,
-    otpAmrTimestamp: number | null
+    trustedAmrTimestamp: number | null
   ): number | null {
     const rawAuthTime = payload['auth_time'];
     if (typeof rawAuthTime === 'number' && Number.isFinite(rawAuthTime) && rawAuthTime > 0) {
       return Math.floor(rawAuthTime);
     }
 
-    return otpAmrTimestamp;
+    return trustedAmrTimestamp;
   }
 
   async function verifyToken(token: string): Promise<AuthUser> {
@@ -162,20 +186,20 @@ export function createSupabaseJwtVerifier(options: JwtVerifierOptions): TokenVer
         throw new AuthError('EMAIL_NOT_VERIFIED', 'Verified email identity is required');
       }
 
-      const otpAmrTimestamp = extractLatestOtpAmrTimestamp(claims);
+      const trustedAmrTimestamp = extractLatestTrustedAmrTimestamp(claims);
 
       if (requireEmailVerified) {
         const hasTrustedTopLevelVerification =
           topLevelEmailVerified === true ||
           (typeof emailConfirmedAt === 'string' && emailConfirmedAt.trim().length > 0);
-        const hasTrustedOtpAmr = otpAmrTimestamp !== null;
+        const hasTrustedAmr = trustedAmrTimestamp !== null;
 
-        if (!hasTrustedOtpAmr && !hasTrustedTopLevelVerification) {
+        if (!hasTrustedAmr && !hasTrustedTopLevelVerification) {
           throw new AuthError('EMAIL_NOT_VERIFIED', 'Verified email identity is required');
         }
       }
 
-      const authTime = extractAuthTime(claims, otpAmrTimestamp);
+      const authTime = extractAuthTime(claims, trustedAmrTimestamp);
 
       return {
         userId: subResult.data,

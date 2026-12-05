@@ -15,6 +15,7 @@ import type {
 } from '../domain/types.js';
 import type {
   OnboardingCompleteResult,
+  OwnerBootstrapResult,
   OwnerExportSnapshot,
   SharedCareReadResult,
   SharedReadResult,
@@ -148,6 +149,80 @@ export class PgTrackerRepository implements TrackerRepository {
       [ownerId]
     );
     return res.rows[0]?.exists ?? false;
+  }
+
+  async getOwnerBootstrap(ownerId: string): Promise<OwnerBootstrapResult> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN READ ONLY');
+
+      if (await this.isDeletionPendingClient(client, ownerId)) {
+        await client.query('COMMIT');
+        return { status: 'deletion_pending' };
+      }
+
+      const profileRes = await client.query<ProfileRow>(
+        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, time_zone
+         FROM tracker.profiles
+         WHERE owner_id = $1`,
+        [ownerId]
+      );
+      const profileRow = profileRes.rows[0];
+      const onboarding: OnboardingState = {
+        completed: profileRow?.onboarding_completed_at != null,
+        usualCycleLength: profileRow?.usual_cycle_length ?? null
+      };
+
+      const periodsRes = await client.query<PeriodRow>(
+        `SELECT id, owner_id, starts_on::text AS starts_on, ends_on::text AS ends_on, revision, deleted
+         FROM tracker.periods
+         WHERE owner_id = $1
+         ORDER BY starts_on DESC, id ASC`,
+        [ownerId]
+      );
+      const periods = periodsRes.rows.map(mapPeriodRow);
+      const starts = periods
+        .filter((p) => !p.deleted)
+        .slice(0, FORECAST_MAX_STARTS)
+        .map((p) => p.startsOn);
+      const forecast = computeForecast(starts, onboarding.usualCycleLength);
+
+      const prefRes = await client.query<{ hidden_categories: string[] }>(
+        `SELECT hidden_categories
+         FROM tracker.care_preferences
+         WHERE owner_id = $1`,
+        [ownerId]
+      );
+      const carePreferences: CarePreferences = {
+        hiddenCategories: prefRes.rows[0]?.hidden_categories ?? []
+      };
+
+      const sharesRes = await client.query<ShareRow>(
+        `SELECT id, owner_id, partner_id, expires_at, show_window, show_care, support_request, revoked_at
+         FROM tracker.shares
+         WHERE owner_id = $1 AND revoked_at IS NULL
+         ORDER BY expires_at ASC, id ASC`,
+        [ownerId]
+      );
+      const shares = sharesRes.rows.map(mapShareRow);
+
+      await client.query('COMMIT');
+      return {
+        status: 'ok',
+        data: {
+          onboarding,
+          periods,
+          forecast,
+          carePreferences,
+          shares
+        }
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async getOnboarding(

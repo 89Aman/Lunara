@@ -17,6 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -52,6 +55,7 @@ fun AuthScreen(
     errorMessage: String?,
     infoMessage: String?,
     hasPendingInvite: Boolean,
+    onGoogleSignIn: () -> Unit,
     onSendOtp: (String) -> Unit,
     onVerifyOtp: (String) -> Unit,
     onChangeEmail: () -> Unit,
@@ -140,15 +144,27 @@ fun AuthScreen(
                         }
                     } else if (authStep == AuthStep.ENTER_EMAIL) {
                         Text(
-                            text = "Sign in with email",
+                            text = "Sign in to Lunara",
                             style = MaterialTheme.typography.titleLarge,
                             color = LunaraColors.InkPrimary
                         )
                         Text(
-                            text = "We send a one-time verification code to your email. An account is required for owners and partners.",
+                            text = "Sign in with Google or an email verification code/link. An account is required for owners and partners.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = LunaraColors.InkSecondary
                         )
+                        OutlinedButton(
+                            onClick = onGoogleSignIn,
+                            enabled = !loading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(25.dp),
+                            border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                        ) {
+                            Text("Continue with Google", color = LunaraColors.InkPrimary)
+                        }
+                        HorizontalDivider(color = LunaraColors.OutlineSoft)
                         OutlinedTextField(
                             value = emailInput,
                             onValueChange = { emailInput = it },
@@ -182,24 +198,24 @@ fun AuthScreen(
                                     strokeWidth = 2.dp
                                 )
                             } else {
-                                Text("Send verification code")
+                                Text("Send sign-in link")
                             }
                         }
                     } else {
                         Text(
-                            text = "Verify your email",
+                            text = "Check your email",
                             style = MaterialTheme.typography.titleLarge,
                             color = LunaraColors.InkPrimary
                         )
                         Text(
-                            text = infoMessage ?: "Enter the 6-digit code sent to $pendingEmail.",
+                            text = infoMessage ?: "Tap the sign-in link sent to $pendingEmail. Lunara will open and sign you in automatically.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = LunaraColors.InkSecondary
                         )
                         OutlinedTextField(
                             value = otpInput,
                             onValueChange = { otpInput = it.filter { ch -> ch.isDigit() }.take(8) },
-                            label = { Text("Verification code") },
+                            label = { Text("Optional 6-digit code (if shown in email)") },
                             placeholder = { Text("123456") },
                             singleLine = true,
                             enabled = !loading,

@@ -325,4 +325,38 @@ describe('Email OTP assurance and DELETE freshness', () => {
     assert.equal(isFreshAuth(freshAuthTimeUser, 300, NOW.getTime()), true);
     assert.equal(isFreshAuth(staleAuthTimeUser, 300, NOW.getTime()), false);
   });
+
+  it('accepts Google OAuth and magiclink AMR claims and uses their timestamp for freshness', async () => {
+    const { privateKey, publicKey } = await generateKeyPair('ES256');
+    const verifier = createSupabaseJwtVerifier({
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      keyResolver: publicKey,
+      requireEmailVerified: true,
+      now: () => NOW
+    });
+
+    const googleToken = await mintJwt(privateKey, {
+      role: 'authenticated',
+      email: 'google-user@example.com',
+      is_anonymous: false,
+      app_metadata: { provider: 'google', providers: ['google'] },
+      amr: [{ method: 'oauth', timestamp: NOW_SEC - 20 }]
+    });
+    const googleUser = await verifier.verifyToken(googleToken);
+    assert.equal(googleUser.email, 'google-user@example.com');
+    assert.equal(googleUser.authTime, NOW_SEC - 20);
+    assert.equal(isFreshAuth(googleUser, 300, NOW.getTime()), true);
+
+    const magicLinkToken = await mintJwt(privateKey, {
+      role: 'authenticated',
+      email: 'magic@example.com',
+      is_anonymous: false,
+      amr: [{ method: 'magiclink', timestamp: NOW_SEC - 40 }]
+    });
+    const magicUser = await verifier.verifyToken(magicLinkToken);
+    assert.equal(magicUser.email, 'magic@example.com');
+    assert.equal(magicUser.authTime, NOW_SEC - 40);
+    assert.equal(isFreshAuth(magicUser, 300, NOW.getTime()), true);
+  });
 });

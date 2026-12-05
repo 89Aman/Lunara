@@ -3,6 +3,7 @@ import type {
   CarePreferences,
   DeletionRecord,
   OnboardingState,
+  OwnerBootstrapData,
   PeriodRecord,
   PeriodUpsertInput,
   PeriodUpsertResult,
@@ -53,8 +54,14 @@ export type OwnerExportResult =
   | { status: 'ok'; snapshot: OwnerExportSnapshot }
   | { status: 'deletion_pending' };
 
+export type OwnerBootstrapResult =
+  | { status: 'ok'; data: OwnerBootstrapData }
+  | { status: 'deletion_pending' };
+
 export interface TrackerRepository {
   isDeletionPending(ownerId: string): Promise<boolean>;
+
+  getOwnerBootstrap(ownerId: string): Promise<OwnerBootstrapResult>;
 
   getOnboarding(
     ownerId: string

@@ -1,6 +1,11 @@
 package com.lunara.tracker.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +74,8 @@ fun LunaraApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     // Refresh partner view on foreground (and never persist partner data).
     DisposableEffect(lifecycleOwner) {
@@ -105,6 +112,15 @@ fun LunaraApp(
             errorMessage = uiState.authError,
             infoMessage = uiState.authInfo,
             hasPendingInvite = uiState.pendingInviteToken != null,
+            onGoogleSignIn = {
+                coroutineScope.launch {
+                    val oauthUrl = viewModel.prepareGoogleSignInUrl()
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl)).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    }
+                    runCatching { context.startActivity(intent) }
+                }
+            },
             onSendOtp = viewModel::sendEmailOtp,
             onVerifyOtp = viewModel::verifyEmailOtp,
             onChangeEmail = viewModel::returnToEmailEntry

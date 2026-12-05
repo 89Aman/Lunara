@@ -219,4 +219,60 @@ describe('Two-account end-to-end journey (owner + partner)', () => {
 
     await ctx.app.close();
   });
+
+  it('returns batched owner state via GET /v1/bootstrap and blocks when deletion is pending', async () => {
+    const fixedNow = new Date('2026-04-02T10:00:00.000Z');
+    const ctx = await createTestContext({ now: fixedNow, appPublicName: 'Lunara' });
+
+    const ownerId = crypto.randomUUID();
+    const nowSec = Math.floor(fixedNow.getTime() / 1000);
+    const ownerToken = await ctx.mintToken({
+      sub: ownerId,
+      email: 'bootstrap@example.com',
+      amr: [{ method: 'otp', timestamp: nowSec }]
+    });
+
+    await ctx.app.inject({
+      method: 'PUT',
+      url: '/v1/onboarding',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { startDate: '2026-04-01', usualCycleLength: 28, timeZone: 'Asia/Tokyo' }
+    });
+    await ctx.app.inject({
+      method: 'PUT',
+      url: '/v1/care/preferences',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { hiddenCategories: ['heat'] }
+    });
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/v1/shares',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { showWindow: true, showCare: false, supportRequest: null }
+    });
+
+    const bootstrapRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/v1/bootstrap',
+      headers: { authorization: `Bearer ${ownerToken}` }
+    });
+    assert.equal(bootstrapRes.statusCode, 200);
+    const body = bootstrapRes.json();
+    assert.deepEqual(body.onboarding, { completed: true, usualCycleLength: 28 });
+    assert.equal(body.periods.length, 1);
+    assert.equal(body.forecast.predictedStartOn, '2026-04-29');
+    assert.deepEqual(body.carePreferences, { hiddenCategories: ['heat'] });
+    assert.equal(body.shares.length, 1);
+
+    await ctx.repository.markAccountDeletionPending(ownerId, fixedNow);
+    const pendingRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/v1/bootstrap',
+      headers: { authorization: `Bearer ${ownerToken}` }
+    });
+    assert.equal(pendingRes.statusCode, 403);
+    assert.equal(pendingRes.json().error.code, 'ACCOUNT_DELETION_PENDING');
+
+    await ctx.app.close();
+  });
 });

@@ -9,21 +9,25 @@ spec:
     metadata:
       annotations:
         autoscaling.knative.dev/minScale: "0"
-        autoscaling.knative.dev/maxScale: "5"
+        autoscaling.knative.dev/maxScale: "2"
         run.googleapis.com/cpu-throttling: "true"
     spec:
       serviceAccountName: tracker-api-sa@PROJECT_ID.iam.gserviceaccount.com
-      containerConcurrency: 40
+      containerConcurrency: 80
       timeoutSeconds: 30
       containers:
-        - image: REGION-docker.pkg.dev/PROJECT_ID/tracker-backend/period-tracker-api@sha256:REPLACE_WITH_DIGEST
+        - image: asia-northeast1-docker.pkg.dev/PROJECT_ID/tracker-backend/period-tracker-api@sha256:REPLACE_WITH_DIGEST
           ports:
             - containerPort: 8080
           env:
             - name: NODE_ENV
               value: production
+            - name: LOG_LEVEL
+              value: warn
             - name: DB_POOL_MAX
-              value: "10"
+              value: "4"
+            - name: DB_IDLE_TIMEOUT_MS
+              value: "10000"
             - name: SUPABASE_URL
               value: https://YOUR_PROJECT_REF.supabase.co
             - name: SUPABASE_JWT_AUDIENCE
@@ -36,7 +40,6 @@ spec:
               value: com.lunara.tracker
             - name: ANDROID_APP_SHA256_CERT_FINGERPRINTS
               value: ""
-            # Optional: set INVITE_FALLBACK_DOWNLOAD_URL to an HTTPS URL when ready ("" fails Zod URL validation).
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -45,12 +48,12 @@ spec:
             - name: SUPABASE_SERVICE_ROLE_KEY
               valueFrom:
                 secretKeyRef:
-                  name: tracker-storage-worker-key
+                  name: supabase-service-role-key
                   key: latest
           resources:
             limits:
               cpu: "1"
-              memory: 512Mi
+              memory: 256Mi
           startupProbe:
             httpGet:
               path: /healthz

@@ -53,15 +53,18 @@ function renderInviteFallbackHtml(appName: string, downloadUrl?: string): string
   <meta name="referrer" content="no-referrer" />
   <title>${safeName} Invite</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #faf9f7; color: #1f1f24; }
-    main { max-width: 28rem; margin: 4rem auto; padding: 2rem; background: #ffffff; border: 1px solid #e6e4e0; border-radius: 12px; }
-    h1 { margin: 0 0 0.75rem; font-size: 1.35rem; }
-    p { line-height: 1.5; color: #4a4a55; }
-    .cta { display: inline-block; margin-top: 0.75rem; padding: 0.65rem 1.1rem; border-radius: 8px; background: #1f1f24; color: #ffffff; text-decoration: none; font-weight: 600; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: linear-gradient(180deg, #14153d 0%, #1f225a 55%, #333880 100%); min-height: 100vh; color: #181933; display: flex; align-items: center; justify-content: center; box-sizing: border-box; }
+    main { max-width: 28rem; width: 100%; padding: 2rem; background: #faf8f6; border: 1px solid #e1dff0; border-radius: 24px; box-shadow: 0 18px 40px rgba(20, 21, 61, 0.28); }
+    .brand { display: inline-flex; align-items: center; gap: 0.6rem; margin-bottom: 1rem; color: #14153d; font-weight: 700; letter-spacing: 0.14em; font-size: 0.85rem; text-transform: uppercase; }
+    .moon { width: 14px; height: 14px; border-radius: 50%; background: #f5e6c8; box-shadow: 0 0 0 3px #14153d; display: inline-block; }
+    h1 { margin: 0 0 0.75rem; font-size: 1.4rem; color: #14153d; }
+    p { line-height: 1.55; color: #5a5d7a; margin: 0 0 1rem; }
+    .cta { display: inline-block; margin-top: 0.5rem; padding: 0.75rem 1.35rem; border-radius: 999px; background: #1f225a; color: #ffffff; text-decoration: none; font-weight: 600; }
   </style>
 </head>
 <body>
   <main>
+    <div class="brand"><span class="moon" aria-hidden="true"></span><span>${safeName}</span></div>
     <h1>Open this invite in ${safeName}</h1>
     <p>This link connects a partner share inside the ${safeName} Android app. Install or open the app on your Android device to accept the invite.</p>
     ${actionBlock}

@@ -1,11 +1,9 @@
 node_modules
 dist
 dist-test
-.env
-.env.*
-!.env.example
-.git
 test
-deploy
 sql
-*.log
+deploy
+*.md
+.env*
+.git

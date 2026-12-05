@@ -134,6 +134,19 @@ export async function registerV1Routes(
     }
   });
 
+  // GET /v1/bootstrap - Batched single-transaction owner state sync.
+  app.get('/bootstrap', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.getOwnerBootstrap(ownerId);
+
+    if (result.status === 'deletion_pending') {
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    return reply.code(200).send(result.data);
+  });
+
   // GET /v1/onboarding - Owner onboarding status and usual cycle length.
   app.get('/onboarding', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
