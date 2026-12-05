@@ -71,7 +71,7 @@ object CycleForecastEngine {
                 return OwnerForecast(
                     status = "ready",
                     latestStartOn = latestStart.toString(),
-                    predictedStartOn = latestStart.plusDays(usualCycleLength!!.toLong()).toString(),
+                    predictedStartOn = latestStart.plusDays(usualCycleLength.toLong()).toString(),
                     windowStartOn = null,
                     windowEndOn = null,
                     medianIntervalDays = usualCycleLength,

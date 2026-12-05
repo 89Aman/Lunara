@@ -197,7 +197,7 @@ class LunaraApiClient(
     }
 
     suspend fun revokeShare(accessToken: String, shareId: String): ApiResult<Unit> =
-        executeJson("DELETE", "/v1/shares/$shareId", accessToken, null) { Unit }
+        executeJson("DELETE", "/v1/shares/$shareId", accessToken, null) { }
 
     suspend fun redeemShare(accessToken: String, token: String): ApiResult<ShareRecord> {
         val body = buildJsonObject {

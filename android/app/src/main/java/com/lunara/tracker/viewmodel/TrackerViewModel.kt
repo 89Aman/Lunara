@@ -308,7 +308,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                 val msg = when (onboardingRes) {
                     is ApiResult.NetworkError -> onboardingRes.message
                     is ApiResult.Error -> onboardingRes.message
-                    else -> "Sync failed."
                 }
                 _uiState.update { it.copy(syncLoading = false, syncError = msg) }
                 return@launch
