@@ -31,8 +31,8 @@ object LunaraColors {
     val PredictedRose = Color(0xFFE088A0)
     val PredictedRoseTint = Color(0xFFFDF3F6)
 
-    val FertileTeal = Color(0xFF288270)
-    val FertileTealTint = Color(0xFFE4F4F0)
+    val CareSage = Color(0xFF2F6F5E)
+    val CareSageTint = Color(0xFFE7F3EF)
 
     val LunarGold = Color(0xFFF5E6C8)
     val StarGlow = Color(0xFFDCE1FF)
@@ -47,10 +47,10 @@ private val LunaraLightColorScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = LunaraColors.PeriodRoseTint,
     onSecondaryContainer = Color(0xFF5B1629),
-    tertiary = LunaraColors.FertileTeal,
+    tertiary = LunaraColors.CareSage,
     onTertiary = Color.White,
-    tertiaryContainer = LunaraColors.FertileTealTint,
-    onTertiaryContainer = Color(0xFF103F36),
+    tertiaryContainer = LunaraColors.CareSageTint,
+    onTertiaryContainer = Color(0xFF143C32),
     background = LunaraColors.MoonCream,
     onBackground = LunaraColors.InkPrimary,
     surface = LunaraColors.SurfaceWhite,
@@ -119,20 +119,11 @@ private val LunaraTypography = Typography(
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.3.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp
     )
 )
 
 @Composable
-fun LunaraTheme(
-    content: @Composable () -> Unit
-) {
+fun LunaraTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = LunaraLightColorScheme,
         typography = LunaraTypography,

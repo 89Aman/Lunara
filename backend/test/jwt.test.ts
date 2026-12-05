@@ -109,4 +109,47 @@ describe('JWT verification', () => {
 
     await ctx.app.close();
   });
+
+  it('rejects signed anonymous Supabase JWTs, non-authenticated roles, and unverified/missing emails', async () => {
+    const ctx = await createTestContext();
+
+    const anonFlagToken = await ctx.mintToken({
+      sub: randomUUID(),
+      isAnonymous: true
+    });
+    const anonRoleToken = await ctx.mintToken({
+      sub: randomUUID(),
+      role: 'anon'
+    });
+    const missingEmailToken = await ctx.mintToken({
+      sub: randomUUID(),
+      email: null
+    });
+    const unverifiedEmailToken = await ctx.mintToken({
+      sub: randomUUID(),
+      emailVerified: false
+    });
+    const missingVerificationClaimToken = await ctx.mintToken({
+      sub: randomUUID(),
+      emailVerified: null,
+      amr: null
+    });
+
+    for (const token of [
+      anonFlagToken,
+      anonRoleToken,
+      missingEmailToken,
+      unverifiedEmailToken,
+      missingVerificationClaimToken
+    ]) {
+      const res = await ctx.app.inject({
+        method: 'GET',
+        url: '/v1/periods',
+        headers: { authorization: `Bearer ${token}` }
+      });
+      assert.equal(res.statusCode, 401);
+    }
+
+    await ctx.app.close();
+  });
 });

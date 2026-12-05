@@ -3,90 +3,125 @@ package com.lunara.tracker.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class FlowLevel(val label: String) {
-    NONE("None"),
-    SPOTTING("Spotting"),
-    LIGHT("Light"),
-    MEDIUM("Medium"),
-    HEAVY("Heavy");
-
-    val isPeriodFlow: Boolean
-        get() = this == LIGHT || this == MEDIUM || this == HEAVY
-}
-
-@Serializable
-enum class Mood(val label: String) {
-    CALM("Calm"),
-    HAPPY("Happy"),
-    ENERGIZED("Energized"),
-    SENSITIVE("Sensitive"),
-    LOW("Low"),
-    ANXIOUS("Anxious")
-}
-
-@Serializable
-enum class Symptom(val label: String) {
-    CRAMPS("Cramps"),
-    HEADACHE("Headache"),
-    FATIGUE("Fatigue"),
-    BLOATING("Bloating"),
-    BACKACHE("Backache"),
-    TENDER_BREASTS("Tender breasts"),
-    MOOD_SWINGS("Mood swings"),
-    CLEAR_SKIN("Clear skin")
-}
-
-@Serializable
-data class DailyLog(
-    val dateIso: String,
-    val flow: FlowLevel = FlowLevel.NONE,
-    val symptoms: List<Symptom> = emptyList(),
-    val mood: Mood? = null,
-    val note: String = ""
+data class AuthSession(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAtEpochSeconds: Long,
+    val userId: String,
+    val email: String
 ) {
-    val isEmpty: Boolean
-        get() = flow == FlowLevel.NONE && symptoms.isEmpty() && mood == null && note.isBlank()
+    fun isExpired(nowEpochSeconds: Long, skewSeconds: Long = 30L): Boolean =
+        nowEpochSeconds + skewSeconds >= expiresAtEpochSeconds
 }
 
 @Serializable
-data class CycleSettings(
-    val defaultCycleLengthDays: Int = 28,
-    val defaultPeriodLengthDays: Int = 5,
-    val displayName: String = "My Cycle"
-) {
-    fun sanitized(): CycleSettings = copy(
-        defaultCycleLengthDays = defaultCycleLengthDays.coerceIn(21, 45),
-        defaultPeriodLengthDays = defaultPeriodLengthDays.coerceIn(2, 10),
-        displayName = displayName.trim().ifBlank { "My Cycle" }.take(32)
-    )
-}
-
-@Serializable
-data class PartnerShareOptions(
-    val shareNextPeriod: Boolean = true,
-    val shareFertileWindow: Boolean = true,
-    val shareSymptomsSummary: Boolean = false
+data class OnboardingState(
+    val completed: Boolean = false,
+    val usualCycleLength: Int? = null
 )
 
 @Serializable
-data class PartnerSnapshot(
-    val version: Int = 1,
-    val senderName: String,
-    val generatedDateIso: String,
-    val phaseName: String,
-    val cycleDay: Int? = null,
-    val averageCycleLength: Int = 28,
-    val nextPeriodStartIso: String? = null,
-    val nextPeriodEndIso: String? = null,
-    val fertileStartIso: String? = null,
-    val fertileEndIso: String? = null,
-    val recentSymptomsSummary: String? = null
+data class PeriodRecord(
+    val id: String,
+    val ownerId: String = "",
+    val startsOn: String,
+    val endsOn: String? = null,
+    val revision: Int = 0,
+    val deleted: Boolean = false
 )
 
 @Serializable
-data class PersistedTrackerState(
-    val logs: Map<String, DailyLog> = emptyMap(),
-    val settings: CycleSettings = CycleSettings(),
-    val shareOptions: PartnerShareOptions = PartnerShareOptions(),
-    val importedPartnerSnapshot: PartnerSnapshot? = null
+data class OwnerForecast(
+    val status: String,
+    val requiredStarts: Int? = null,
+    val observedStarts: Int = 0,
+    val startsNeeded: Int? = null,
+    val observedIntervals: Int = 0,
+    val latestStartOn: String? = null,
+    val predictedStartOn: String? = null,
+    val windowStartOn: String? = null,
+    val windowEndOn: String? = null,
+    val medianIntervalDays: Int? = null,
+    val shortestIntervalDays: Int? = null,
+    val longestIntervalDays: Int? = null
+) {
+    val isReady: Boolean get() = status == "ready" && predictedStartOn != null
+}
+
+@Serializable
+data class PartnerForecast(
+    val status: String,
+    val requiredStarts: Int? = null,
+    val observedStarts: Int? = null,
+    val startsNeeded: Int? = null,
+    val observedIntervals: Int = 0,
+    val predictedStartOn: String? = null,
+    val windowStartOn: String? = null,
+    val windowEndOn: String? = null,
+    val medianIntervalDays: Int? = null,
+    val shortestIntervalDays: Int? = null,
+    val longestIntervalDays: Int? = null
+) {
+    val isReady: Boolean get() = status == "ready" && predictedStartOn != null
+}
+
+@Serializable
+data class ShareRecord(
+    val id: String,
+    val ownerId: String = "",
+    val partnerId: String? = null,
+    val expiresAt: String = "",
+    val showWindow: Boolean = false,
+    val showCare: Boolean = false,
+    val supportRequest: String? = null,
+    val revokedAt: String? = null
+) {
+    val isPending: Boolean get() = partnerId == null && revokedAt == null
+    val isActive: Boolean get() = partnerId != null && revokedAt == null
+}
+
+@Serializable
+data class CareProduct(
+    val id: String,
+    val name: String,
+    val packSize: String,
+    val category: String,
+    val url: String
+)
+
+@Serializable
+data class CarePreferences(
+    val hiddenCategories: List<String> = emptyList()
+)
+
+@Serializable
+data class SharedView(
+    val id: String,
+    val forecast: PartnerForecast? = null,
+    val supportRequest: String? = null
+)
+
+@Serializable
+data class SharedCare(
+    val active: Boolean = false,
+    val products: List<CareProduct> = emptyList()
+)
+
+@Serializable
+data class ExportInfo(
+    val bucket: String,
+    val objectPath: String,
+    val expiresAt: String
+)
+
+/**
+ * Account-scoped owner cache persisted locally. Never stores partner data.
+ */
+@Serializable
+data class OwnerCacheState(
+    val userId: String = "",
+    val onboarding: OnboardingState = OnboardingState(),
+    val periods: List<PeriodRecord> = emptyList(),
+    val forecast: OwnerForecast? = null,
+    val carePreferences: CarePreferences = CarePreferences()
 )

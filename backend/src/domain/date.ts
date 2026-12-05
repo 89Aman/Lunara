@@ -75,3 +75,36 @@ export function rangesOverlap(
   const bE = bEnd === null ? bS : parseLocalDateToEpochDay(bEnd);
   return aS <= bE && bS <= aE;
 }
+
+export function isValidTimeZone(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 100) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function formatDateInTimeZone(date: Date, timeZone: string): LocalDate {
+  const resolvedTz = isValidTimeZone(timeZone) ? timeZone : 'UTC';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: resolvedTz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date);
+
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+
+  if (!year || !month || !day) {
+    throw new Error(`Failed to format date in timezone: ${resolvedTz}`);
+  }
+
+  return `${year}-${month}-${day}`;
+}

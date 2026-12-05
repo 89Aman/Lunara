@@ -1,7 +1,8 @@
 import { addDays, compareLocalDates, diffDays, type LocalDate } from './date.js';
 
 export const FORECAST_MAX_STARTS = 7;
-export const FORECAST_MIN_INTERVALS = 3;
+export const FORECAST_MIN_INTERVALS = 1;
+export const FORECAST_RANGE_MIN_INTERVALS = 3;
 export const FORECAST_MIN_STARTS = FORECAST_MIN_INTERVALS + 1;
 
 export interface InsufficientForecast {
@@ -16,11 +17,11 @@ export interface ReadyForecast {
   status: 'ready';
   latestStartOn: LocalDate;
   predictedStartOn: LocalDate;
-  windowStartOn: LocalDate;
-  windowEndOn: LocalDate;
+  windowStartOn: LocalDate | null;
+  windowEndOn: LocalDate | null;
   medianIntervalDays: number;
-  shortestIntervalDays: number;
-  longestIntervalDays: number;
+  shortestIntervalDays: number | null;
+  longestIntervalDays: number | null;
   observedStarts: number;
   observedIntervals: number;
 }
@@ -32,35 +33,42 @@ export type PartnerForecast =
   | {
       status: 'ready';
       predictedStartOn: LocalDate;
-      windowStartOn: LocalDate;
-      windowEndOn: LocalDate;
+      windowStartOn: LocalDate | null;
+      windowEndOn: LocalDate | null;
       medianIntervalDays: number;
-      shortestIntervalDays: number;
-      longestIntervalDays: number;
+      shortestIntervalDays: number | null;
+      longestIntervalDays: number | null;
       observedIntervals: number;
     };
 
 /**
- * Compute cycle forecast from confirmed period start dates.
- * Uses the latest seven confirmed starts, requires at least three completed intervals,
- * adds the median interval (rounded to nearest day) to the latest start, and sets
- * descriptive window bounds from the shortest and longest observed intervals.
+ * Compute cycle forecast from confirmed period start dates and optional user usual cycle length.
+ * Uses up to the latest seven confirmed starts (up to six intervals).
+ * Requires at least one observed interval, or one confirmed start plus usualCycleLength.
+ * Includes descriptive window bounds only when at least three observed intervals exist.
  */
-export function computeForecast(confirmedStartDates: readonly LocalDate[]): OwnerForecast {
+export function computeForecast(
+  confirmedStartDates: readonly LocalDate[],
+  usualCycleLength: number | null = null
+): OwnerForecast {
   // Deduplicate and sort descending to take the latest 7 confirmed starts.
   const uniqueDescending = Array.from(new Set(confirmedStartDates)).sort((a, b) =>
     compareLocalDates(b, a)
   );
   const latestStarts = uniqueDescending.slice(0, FORECAST_MAX_STARTS);
+  const hasUsualCycleLength =
+    typeof usualCycleLength === 'number' &&
+    Number.isInteger(usualCycleLength) &&
+    usualCycleLength > 0;
 
-  if (latestStarts.length < FORECAST_MIN_STARTS) {
-    const observedStarts = latestStarts.length;
+  if (latestStarts.length === 0) {
+    const requiredStarts = hasUsualCycleLength ? 1 : FORECAST_MIN_STARTS;
     return {
       status: 'insufficient_history',
-      requiredStarts: FORECAST_MIN_STARTS,
-      observedStarts,
-      startsNeeded: FORECAST_MIN_STARTS - observedStarts,
-      observedIntervals: Math.max(0, observedStarts - 1)
+      requiredStarts,
+      observedStarts: 0,
+      startsNeeded: requiredStarts,
+      observedIntervals: 0
     };
   }
 
@@ -79,7 +87,24 @@ export function computeForecast(confirmedStartDates: readonly LocalDate[]): Owne
     }
   }
 
+  const latestStartOn = chronological[chronological.length - 1]!;
+
   if (intervals.length < FORECAST_MIN_INTERVALS) {
+    if (hasUsualCycleLength) {
+      return {
+        status: 'ready',
+        latestStartOn,
+        predictedStartOn: addDays(latestStartOn, usualCycleLength),
+        windowStartOn: null,
+        windowEndOn: null,
+        medianIntervalDays: usualCycleLength,
+        shortestIntervalDays: null,
+        longestIntervalDays: null,
+        observedStarts: chronological.length,
+        observedIntervals: 0
+      };
+    }
+
     return {
       status: 'insufficient_history',
       requiredStarts: FORECAST_MIN_STARTS,
@@ -97,16 +122,16 @@ export function computeForecast(confirmedStartDates: readonly LocalDate[]): Owne
       : (sortedIntervals[mid - 1]! + sortedIntervals[mid]!) / 2;
 
   const medianIntervalDays = Math.round(rawMedian);
-  const shortestIntervalDays = sortedIntervals[0]!;
-  const longestIntervalDays = sortedIntervals[sortedIntervals.length - 1]!;
-  const latestStartOn = chronological[chronological.length - 1]!;
+  const hasRange = intervals.length >= FORECAST_RANGE_MIN_INTERVALS;
+  const shortestIntervalDays = hasRange ? sortedIntervals[0]! : null;
+  const longestIntervalDays = hasRange ? sortedIntervals[sortedIntervals.length - 1]! : null;
 
   return {
     status: 'ready',
     latestStartOn,
     predictedStartOn: addDays(latestStartOn, medianIntervalDays),
-    windowStartOn: addDays(latestStartOn, shortestIntervalDays),
-    windowEndOn: addDays(latestStartOn, longestIntervalDays),
+    windowStartOn: shortestIntervalDays !== null ? addDays(latestStartOn, shortestIntervalDays) : null,
+    windowEndOn: longestIntervalDays !== null ? addDays(latestStartOn, longestIntervalDays) : null,
     medianIntervalDays,
     shortestIntervalDays,
     longestIntervalDays,

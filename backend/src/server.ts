@@ -21,7 +21,8 @@ async function main(): Promise<void> {
   const tokenVerifier = createSupabaseJwtVerifier({
     issuer: config.supabaseJwtIssuer,
     audience: config.supabaseJwtAudience,
-    jwksUrl: config.supabaseJwksUrl
+    jwksUrl: config.supabaseJwksUrl,
+    requireEmailVerified: config.supabaseRequireEmailVerified
   });
 
   const storage = config.supabaseServiceRoleKey
@@ -51,7 +52,11 @@ async function main(): Promise<void> {
     rateLimitShareCreateMax: config.rateLimitShareCreateMax,
     rateLimitShareCreateWindowMs: config.rateLimitShareCreateWindowMs,
     rateLimitShareRedeemMax: config.rateLimitShareRedeemMax,
-    rateLimitShareRedeemWindowMs: config.rateLimitShareRedeemWindowMs
+    rateLimitShareRedeemWindowMs: config.rateLimitShareRedeemWindowMs,
+    androidAppPackageName: config.androidAppPackageName,
+    androidAppSha256CertFingerprints: config.androidAppSha256CertFingerprints,
+    inviteFallbackDownloadUrl: config.inviteFallbackDownloadUrl,
+    appPublicName: config.appPublicName
   });
 
   const shutdown = async (signal: string): Promise<void> => {

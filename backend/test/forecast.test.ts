@@ -7,6 +7,7 @@ import { computeForecast, toPartnerForecast, type OwnerForecast } from '../src/d
 interface ForecastFixture {
   name: string;
   starts: string[];
+  usualCycleLength?: number | null;
   expected: OwnerForecast;
 }
 
@@ -34,7 +35,7 @@ describe('domain/date', () => {
 describe('domain/forecast', () => {
   for (const fixture of fixtures) {
     it(`matches synthetic fixture: ${fixture.name}`, () => {
-      const actual = computeForecast(fixture.starts);
+      const actual = computeForecast(fixture.starts, fixture.usualCycleLength ?? null);
       assert.deepEqual(actual, fixture.expected);
     });
   }
@@ -43,11 +44,20 @@ describe('domain/forecast', () => {
     const initial = computeForecast(['2026-01-01', '2026-01-29', '2026-02-26', '2026-03-26']);
     assert.equal(initial.status, 'ready');
     assert.equal(initial.predictedStartOn, '2026-04-23');
+    assert.equal(initial.windowStartOn, '2026-04-23');
+    assert.equal(initial.windowEndOn, '2026-04-23');
 
-    // Deleting one start drops below 4 starts -> insufficient history.
-    const afterDelete = computeForecast(['2026-01-01', '2026-01-29', '2026-02-26']);
-    assert.equal(afterDelete.status, 'insufficient_history');
-    assert.equal(afterDelete.startsNeeded, 1);
+    // Deleting one start drops below 3 intervals -> still ready with predictedStartOn, range omitted.
+    const afterDeleteToThree = computeForecast(['2026-01-01', '2026-01-29', '2026-02-26']);
+    assert.equal(afterDeleteToThree.status, 'ready');
+    assert.equal(afterDeleteToThree.predictedStartOn, '2026-03-26');
+    assert.equal(afterDeleteToThree.windowStartOn, null);
+    assert.equal(afterDeleteToThree.windowEndOn, null);
+
+    // Dropping to 1 start without usualCycleLength -> insufficient_history.
+    const afterDeleteToOne = computeForecast(['2026-01-01']);
+    assert.equal(afterDeleteToOne.status, 'insufficient_history');
+    assert.equal(afterDeleteToOne.startsNeeded, 1);
 
     // Editing latest start immediately shifts prediction.
     const afterEdit = computeForecast(['2026-01-01', '2026-01-29', '2026-02-26', '2026-03-28']);

@@ -146,4 +146,64 @@ describe('Exports, account deletion, and scheduled cleanup job', () => {
 
     await ctx.app.close();
   });
+
+  it('fails closed when auth_time and amr are missing, and accepts fresh amr timestamp', async () => {
+    const ctx = await createTestContext();
+    const ownerId = randomUUID();
+    const nowSec = Math.floor(ctx.now.getTime() / 1000);
+
+    // Fresh iat alone without auth_time or amr MUST fail closed.
+    const noProofToken = await ctx.mintToken({
+      sub: ownerId,
+      iat: nowSec - 5,
+      authTime: null,
+      amr: null,
+      exp: nowSec + 3600
+    });
+
+    const missingProofRes = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/v1/account',
+      headers: { authorization: `Bearer ${noProofToken}` }
+    });
+    assert.equal(missingProofRes.statusCode, 401);
+    assert.equal(missingProofRes.json().error.code, 'REAUTHENTICATION_REQUIRED');
+
+    // Stale amr timestamp MUST be rejected even with fresh iat.
+    const staleAmrToken = await ctx.mintToken({
+      sub: ownerId,
+      iat: nowSec - 5,
+      authTime: null,
+      amr: [{ method: 'otp', timestamp: nowSec - 600 }],
+      exp: nowSec + 3600
+    });
+
+    const staleAmrRes = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/v1/account',
+      headers: { authorization: `Bearer ${staleAmrToken}` }
+    });
+    assert.equal(staleAmrRes.statusCode, 401);
+    assert.equal(staleAmrRes.json().error.code, 'REAUTHENTICATION_REQUIRED');
+
+    // Fresh amr timestamp (without auth_time) succeeds.
+    const freshAmrToken = await ctx.mintToken({
+      sub: ownerId,
+      iat: nowSec - 20,
+      authTime: null,
+      amr: [{ method: 'otp', timestamp: nowSec - 15 }],
+      exp: nowSec + 3600
+    });
+
+    const freshAmrRes = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/v1/account',
+      headers: { authorization: `Bearer ${freshAmrToken}` }
+    });
+    assert.equal(freshAmrRes.statusCode, 200);
+    assert.equal(freshAmrRes.json().status, 'deleted');
+    assert.equal(ctx.authAdmin.deletedUserIds.has(ownerId), true);
+
+    await ctx.app.close();
+  });
 });

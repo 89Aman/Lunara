@@ -1,15 +1,25 @@
 import { randomUUID } from 'node:crypto';
+import {
+  DEFAULT_CARE_PRODUCTS,
+  filterCareProducts,
+  isCarePeriodActive
+} from '../domain/care.js';
 import { compareLocalDates, rangesOverlap, type LocalDate } from '../domain/date.js';
 import { computeForecast, FORECAST_MAX_STARTS, toPartnerForecast } from '../domain/forecast.js';
 import type {
+  CarePreferences,
+  CareProduct,
   DeletionRecord,
+  OnboardingState,
   PeriodRecord,
   PeriodUpsertInput,
   PeriodUpsertResult,
   ShareRecord
 } from '../domain/types.js';
 import type {
+  OnboardingCompleteResult,
   OwnerExportSnapshot,
+  SharedCareReadResult,
   SharedReadResult,
   ShareCreateResult,
   ShareRedeemResult,
@@ -22,6 +32,13 @@ interface StoredShare extends ShareRecord {
   inviteDigestHex: string;
 }
 
+interface StoredProfile {
+  ownerId: string;
+  onboardingCompletedAt: string | null;
+  usualCycleLength: number | null;
+  timeZone: string;
+}
+
 /**
  * In-memory implementation of TrackerRepository with per-owner async mutexes
  * for deterministic integration tests without a live Postgres server.
@@ -30,6 +47,9 @@ export class InMemoryTrackerRepository implements TrackerRepository {
   private readonly periods = new Map<string, PeriodRecord>();
   private readonly shares = new Map<string, StoredShare>();
   private readonly deletions = new Map<string, DeletionRecord>();
+  private readonly profiles = new Map<string, StoredProfile>();
+  private readonly carePreferences = new Map<string, string[]>();
+  private readonly careProducts: CareProduct[] = DEFAULT_CARE_PRODUCTS.map((p) => ({ ...p }));
   private readonly ownerLocks = new Map<string, Promise<void>>();
 
   private async withOwnerLock<T>(ownerId: string, fn: () => Promise<T>): Promise<T> {
@@ -54,6 +74,78 @@ export class InMemoryTrackerRepository implements TrackerRepository {
 
   async isDeletionPending(ownerId: string): Promise<boolean> {
     return this.deletions.has(ownerId);
+  }
+
+  async getOnboarding(
+    ownerId: string
+  ): Promise<{ status: 'ok'; onboarding: OnboardingState } | { status: 'deletion_pending' }> {
+    if (this.deletions.has(ownerId)) {
+      return { status: 'deletion_pending' };
+    }
+
+    const profile = this.profiles.get(ownerId);
+    return {
+      status: 'ok',
+      onboarding: {
+        completed: profile?.onboardingCompletedAt != null,
+        usualCycleLength: profile?.usualCycleLength ?? null
+      }
+    };
+  }
+
+  async completeOnboarding(input: {
+    ownerId: string;
+    usualCycleLength: number | null;
+    startDate: LocalDate | null;
+    timeZone?: string | undefined;
+    now: Date;
+  }): Promise<OnboardingCompleteResult> {
+    return this.withOwnerLock(input.ownerId, async () => {
+      if (this.deletions.has(input.ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const existingProfile = this.profiles.get(input.ownerId);
+      if (existingProfile?.onboardingCompletedAt != null) {
+        return { status: 'already_completed' };
+      }
+
+      if (input.startDate !== null) {
+        const exactExisting = Array.from(this.periods.values()).some(
+          (p) => p.ownerId === input.ownerId && !p.deleted && p.startsOn === input.startDate
+        );
+        if (!exactExisting) {
+          if (this.hasOverlap(input.ownerId, null, input.startDate, null)) {
+            return { status: 'overlap' };
+          }
+          const created: PeriodRecord = {
+            id: randomUUID(),
+            ownerId: input.ownerId,
+            startsOn: input.startDate,
+            endsOn: null,
+            revision: 1,
+            deleted: false
+          };
+          this.periods.set(created.id, created);
+        }
+      }
+
+      const updatedProfile: StoredProfile = {
+        ownerId: input.ownerId,
+        onboardingCompletedAt: input.now.toISOString(),
+        usualCycleLength: input.usualCycleLength,
+        timeZone: input.timeZone ?? existingProfile?.timeZone ?? 'UTC'
+      };
+      this.profiles.set(input.ownerId, updatedProfile);
+
+      return {
+        status: 'completed',
+        onboarding: {
+          completed: true,
+          usualCycleLength: updatedProfile.usualCycleLength
+        }
+      };
+    });
   }
 
   async listOwnerPeriods(
@@ -89,6 +181,58 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       .slice(0, limit);
 
     return { status: 'ok', starts };
+  }
+
+  async getOwnerForecastInputs(
+    ownerId: string,
+    limit: number
+  ): Promise<
+    { status: 'ok'; starts: LocalDate[]; usualCycleLength: number | null } | { status: 'deletion_pending' }
+  > {
+    const startsResult = await this.listOwnerActiveStarts(ownerId, limit);
+    if (startsResult.status === 'deletion_pending') {
+      return startsResult;
+    }
+
+    const profile = this.profiles.get(ownerId);
+    return {
+      status: 'ok',
+      starts: startsResult.starts,
+      usualCycleLength: profile?.usualCycleLength ?? null
+    };
+  }
+
+  async getCarePreferences(
+    ownerId: string
+  ): Promise<{ status: 'ok'; preferences: CarePreferences } | { status: 'deletion_pending' }> {
+    if (this.deletions.has(ownerId)) {
+      return { status: 'deletion_pending' };
+    }
+
+    const hiddenCategories = this.carePreferences.get(ownerId) ?? [];
+    return {
+      status: 'ok',
+      preferences: { hiddenCategories: [...hiddenCategories] }
+    };
+  }
+
+  async updateCarePreferences(input: {
+    ownerId: string;
+    hiddenCategories: string[];
+    now: Date;
+  }): Promise<{ status: 'ok'; preferences: CarePreferences } | { status: 'deletion_pending' }> {
+    if (this.deletions.has(input.ownerId)) {
+      return { status: 'deletion_pending' };
+    }
+
+    const normalized = Array.from(
+      new Set(input.hiddenCategories.map((c) => c.trim().toLowerCase()).filter((c) => c.length > 0))
+    );
+    this.carePreferences.set(input.ownerId, normalized);
+    return {
+      status: 'ok',
+      preferences: { hiddenCategories: [...normalized] }
+    };
   }
 
   async upsertPeriod(input: PeriodUpsertInput): Promise<PeriodUpsertResult> {
@@ -168,6 +312,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     inviteDigest: Buffer;
     expiresAt: Date;
     showWindow: boolean;
+    showCare: boolean;
     supportRequest: string | null;
   }): Promise<ShareCreateResult> {
     if (this.deletions.has(input.ownerId)) {
@@ -181,6 +326,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       inviteDigestHex: input.inviteDigest.toString('hex'),
       expiresAt: input.expiresAt.toISOString(),
       showWindow: input.showWindow,
+      showCare: input.showCare,
       supportRequest: input.supportRequest,
       revokedAt: null
     };
@@ -244,6 +390,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     shareId: string;
     ownerId: string;
     showWindow: boolean;
+    showCare: boolean;
     supportRequest: string | null;
   }): Promise<ShareUpdateResult> {
     if (this.deletions.has(input.ownerId)) {
@@ -256,6 +403,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     }
 
     share.showWindow = input.showWindow;
+    share.showCare = input.showCare;
     share.supportRequest = input.supportRequest;
     return { status: 'updated', share: this.stripDigest(share) };
   }
@@ -304,7 +452,8 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         .sort((a, b) => compareLocalDates(b, a))
         .slice(0, FORECAST_MAX_STARTS);
 
-      forecast = toPartnerForecast(computeForecast(starts));
+      const usualCycleLength = this.profiles.get(share.ownerId)?.usualCycleLength ?? null;
+      forecast = toPartnerForecast(computeForecast(starts, usualCycleLength));
     }
 
     return {
@@ -314,6 +463,54 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         forecast,
         supportRequest: share.supportRequest
       }
+    };
+  }
+
+  async getSharedCare(input: {
+    shareId: string;
+    partnerId: string;
+    now: Date;
+  }): Promise<SharedCareReadResult> {
+    if (this.deletions.has(input.partnerId)) {
+      return { status: 'not_found' };
+    }
+
+    const share = this.shares.get(input.shareId);
+    if (
+      !share ||
+      share.partnerId !== input.partnerId ||
+      share.revokedAt !== null ||
+      this.deletions.has(share.ownerId)
+    ) {
+      return { status: 'not_found' };
+    }
+
+    if (!share.showCare) {
+      return {
+        status: 'ok',
+        care: { active: false, products: [] }
+      };
+    }
+
+    const latestPeriod =
+      Array.from(this.periods.values())
+        .filter((p) => p.ownerId === share.ownerId && !p.deleted)
+        .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn))[0] ?? null;
+
+    const timeZone = this.profiles.get(share.ownerId)?.timeZone ?? 'UTC';
+    if (!isCarePeriodActive(latestPeriod, input.now, timeZone)) {
+      return {
+        status: 'ok',
+        care: { active: false, products: [] }
+      };
+    }
+
+    const hiddenCategories = this.carePreferences.get(share.ownerId) ?? [];
+    const products = filterCareProducts(this.careProducts, hiddenCategories);
+
+    return {
+      status: 'ok',
+      care: { active: true, products }
     };
   }
 
@@ -334,7 +531,8 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         })
         .map((p) => ({ ...p }));
 
-      const value = await exporter({ periods });
+      const usualCycleLength = this.profiles.get(ownerId)?.usualCycleLength ?? null;
+      const value = await exporter({ periods, usualCycleLength });
       return { status: 'ok', value };
     });
   }
@@ -372,6 +570,8 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         this.shares.delete(id);
       }
     }
+    this.profiles.delete(ownerId);
+    this.carePreferences.delete(ownerId);
     this.deletions.delete(ownerId);
   }
 
@@ -382,6 +582,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       partnerId: share.partnerId,
       expiresAt: share.expiresAt,
       showWindow: share.showWindow,
+      showCare: share.showCare,
       supportRequest: share.supportRequest,
       revokedAt: share.revokedAt
     };

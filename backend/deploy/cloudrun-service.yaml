@@ -28,8 +28,15 @@ spec:
               value: https://YOUR_PROJECT_REF.supabase.co
             - name: SUPABASE_JWT_AUDIENCE
               value: authenticated
+            - name: SUPABASE_REQUIRE_EMAIL_VERIFIED
+              value: "true"
             - name: EXPORT_BUCKET
               value: tracker-exports
+            - name: ANDROID_APP_PACKAGE_NAME
+              value: com.lunara.tracker
+            - name: ANDROID_APP_SHA256_CERT_FINGERPRINTS
+              value: ""
+            # Optional: set INVITE_FALLBACK_DOWNLOAD_URL to an HTTPS URL when ready ("" fails Zod URL validation).
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

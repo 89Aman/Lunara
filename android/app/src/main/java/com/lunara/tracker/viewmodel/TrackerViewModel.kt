@@ -1,147 +1,882 @@
 package com.lunara.tracker.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.lunara.tracker.data.TrackerRepository
-import com.lunara.tracker.domain.CycleForecast
+import com.lunara.tracker.BuildConfig
+import com.lunara.tracker.data.AccountDeleteStatus
+import com.lunara.tracker.data.ApiResult
+import com.lunara.tracker.data.AuthResult
+import com.lunara.tracker.data.LunaraApiClient
+import com.lunara.tracker.data.SessionStore
+import com.lunara.tracker.data.SupabaseAuthClient
 import com.lunara.tracker.domain.CycleForecastEngine
-import com.lunara.tracker.domain.PartnerShareCodec
-import com.lunara.tracker.model.CycleSettings
-import com.lunara.tracker.model.DailyLog
-import com.lunara.tracker.model.FlowLevel
-import com.lunara.tracker.model.PartnerShareOptions
-import com.lunara.tracker.model.PartnerSnapshot
+import com.lunara.tracker.model.AuthSession
+import com.lunara.tracker.model.CarePreferences
+import com.lunara.tracker.model.ExportInfo
+import com.lunara.tracker.model.OnboardingState
+import com.lunara.tracker.model.OwnerCacheState
+import com.lunara.tracker.model.OwnerForecast
+import com.lunara.tracker.model.PeriodRecord
+import com.lunara.tracker.model.ShareRecord
+import com.lunara.tracker.model.SharedCare
+import com.lunara.tracker.model.SharedView
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+
+enum class AuthStep {
+    RESTORING,
+    ENTER_EMAIL,
+    VERIFY_OTP,
+    AUTHENTICATED
+}
+
+data class ConflictNotice(
+    val periodId: String,
+    val message: String,
+    val serverPeriod: PeriodRecord?
+)
 
 data class TrackerUiState(
     val today: LocalDate = LocalDate.now(),
-    val logs: Map<LocalDate, DailyLog> = emptyMap(),
-    val settings: CycleSettings = CycleSettings(),
-    val forecast: CycleForecast = CycleForecastEngine.compute(emptyMap(), CycleSettings(), LocalDate.now()),
-    val shareOptions: PartnerShareOptions = PartnerShareOptions(),
-    val generatedShareCode: String = "",
-    val importedPartnerSnapshot: PartnerSnapshot? = null,
-    val partnerImportError: String? = null
-)
+    val authStep: AuthStep = AuthStep.RESTORING,
+    val pendingEmail: String = "",
+    val session: AuthSession? = null,
+    val authLoading: Boolean = false,
+    val authError: String? = null,
+    val authInfo: String? = null,
+    val onboarding: OnboardingState = OnboardingState(),
+    val onboardingLoaded: Boolean = false,
+    val onboardingSubmitting: Boolean = false,
+    val onboardingError: String? = null,
+    val periods: List<PeriodRecord> = emptyList(),
+    val forecast: OwnerForecast = CycleForecastEngine.compute(emptyList(), null),
+    val carePreferences: CarePreferences = CarePreferences(),
+    val shares: List<ShareRecord> = emptyList(),
+    val lastCreatedInviteToken: String? = null,
+    val lastCreatedShareId: String? = null,
+    val syncLoading: Boolean = false,
+    val syncError: String? = null,
+    val conflictNotice: ConflictNotice? = null,
+    val deletionPending: Boolean = false,
+    val requiresReauthForDeletion: Boolean = false,
+    val exportLoading: Boolean = false,
+    val lastExport: ExportInfo? = null,
+    val pendingInviteToken: String? = null,
+    // In-memory only partner state — never persisted to disk.
+    val activePartnerShareId: String? = null,
+    val partnerSharedView: SharedView? = null,
+    val partnerSharedCare: SharedCare? = null,
+    val partnerLoading: Boolean = false,
+    val partnerError: String? = null,
+    val statusBanner: String? = null
+) {
+    val activePeriods: List<PeriodRecord>
+        get() = periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
+
+    val openPeriod: PeriodRecord?
+        get() = activePeriods.firstOrNull { it.endsOn == null }
+}
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = TrackerRepository(application.applicationContext)
-    private val partnerImportError = MutableStateFlow<String?>(null)
-
-    val uiState: StateFlow<TrackerUiState> = combine(
-        repository.stateFlow,
-        partnerImportError
-    ) { persisted, importError ->
-        val today = LocalDate.now()
-        val parsedLogs = buildMap<LocalDate, DailyLog> {
-            persisted.logs.forEach { (dateIso, log) ->
-                runCatching { LocalDate.parse(dateIso) }.getOrNull()?.let { date ->
-                    put(date, log)
-                }
-            }
-        }
-        val forecast = CycleForecastEngine.compute(
-            logs = parsedLogs,
-            settings = persisted.settings,
-            today = today
-        )
-        val outgoingSnapshot = PartnerShareCodec.createSnapshot(
-            forecast = forecast,
-            logs = parsedLogs,
-            settings = persisted.settings,
-            options = persisted.shareOptions,
-            today = today
-        )
-        TrackerUiState(
-            today = today,
-            logs = parsedLogs,
-            settings = persisted.settings,
-            forecast = forecast,
-            shareOptions = persisted.shareOptions,
-            generatedShareCode = PartnerShareCodec.encode(outgoingSnapshot),
-            importedPartnerSnapshot = persisted.importedPartnerSnapshot,
-            partnerImportError = importError
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = TrackerUiState()
+    private val sessionStore = SessionStore(application.applicationContext)
+    private val authClient = SupabaseAuthClient(
+        supabaseUrl = BuildConfig.SUPABASE_URL,
+        supabaseAnonKey = BuildConfig.SUPABASE_ANON_KEY
     )
+    private val apiClient = LunaraApiClient(apiBaseUrl = BuildConfig.API_BASE_URL)
 
-    fun saveLog(log: DailyLog) {
+    private val _uiState = MutableStateFlow(TrackerUiState())
+    val uiState: StateFlow<TrackerUiState> = _uiState.asStateFlow()
+
+    init {
+        restoreSession()
+    }
+
+    fun handleIncomingInviteUri(uri: Uri?) {
+        if (uri == null) return
+        val token = extractInviteToken(uri) ?: return
+        _uiState.update { it.copy(pendingInviteToken = token) }
+        if (_uiState.value.authStep == AuthStep.AUTHENTICATED) {
+            redeemInviteToken(token)
+        }
+    }
+
+    private fun restoreSession() {
         viewModelScope.launch {
-            repository.saveLog(log)
+            val saved = sessionStore.readSession()
+            if (saved == null) {
+                _uiState.update { it.copy(authStep = AuthStep.ENTER_EMAIL) }
+                return@launch
+            }
+
+            val validSession = ensureFreshSession(saved)
+            if (validSession == null) {
+                sessionStore.clearAll()
+                _uiState.update {
+                    it.copy(
+                        authStep = AuthStep.ENTER_EMAIL,
+                        session = null,
+                        authError = "Session expired. Sign in again."
+                    )
+                }
+                return@launch
+            }
+
+            // Load account-scoped owner cache if it matches the authenticated userId.
+            val cached = runCatching {
+                var result: OwnerCacheState? = null
+                sessionStore.ownerCacheFlow.collect {
+                    result = it
+                    throw StopCollect()
+                }
+                result
+            }.getOrNull()
+
+            val matchingCache = cached?.takeIf { it.userId == validSession.userId }
+            _uiState.update {
+                it.copy(
+                    authStep = AuthStep.AUTHENTICATED,
+                    session = validSession,
+                    onboarding = matchingCache?.onboarding ?: OnboardingState(),
+                    periods = matchingCache?.periods ?: emptyList(),
+                    forecast = matchingCache?.forecast
+                        ?: CycleForecastEngine.compute(
+                            matchingCache?.periods ?: emptyList(),
+                            matchingCache?.onboarding?.usualCycleLength
+                        ),
+                    carePreferences = matchingCache?.carePreferences ?: CarePreferences()
+                )
+            }
+            refreshOwnerData()
+            _uiState.value.pendingInviteToken?.let { redeemInviteToken(it) }
         }
     }
 
-    fun deleteLog(date: LocalDate) {
+    private class StopCollect : Exception()
+
+    private suspend fun ensureFreshSession(current: AuthSession): AuthSession? {
+        val now = Instant.now().epochSecond
+        if (!current.isExpired(now)) return current
+        if (current.refreshToken.isBlank()) return null
+
+        return when (val refreshed = authClient.refreshSession(current.refreshToken)) {
+            is AuthResult.Success -> {
+                val updated = refreshed.value.copy(
+                    email = refreshed.value.email.ifBlank { current.email }
+                )
+                sessionStore.saveSession(updated)
+                _uiState.update { it.copy(session = updated) }
+                updated
+            }
+            is AuthResult.Failure -> null
+        }
+    }
+
+    private suspend fun <T> withValidToken(block: suspend (String) -> ApiResult<T>): ApiResult<T> {
+        val current = _uiState.value.session
+            ?: return ApiResult.Unauthorized("NO_SESSION", "Sign in to continue.")
+        val valid = ensureFreshSession(current)
+        if (valid == null) {
+            forceSignOut("Session expired. Sign in again.")
+            return ApiResult.Unauthorized("SESSION_EXPIRED", "Session expired. Sign in again.")
+        }
+
+        val first = block(valid.accessToken)
+        if (first is ApiResult.Unauthorized && first.code != "REAUTHENTICATION_REQUIRED") {
+            val refreshed = if (valid.refreshToken.isNotBlank()) {
+                when (val r = authClient.refreshSession(valid.refreshToken)) {
+                    is AuthResult.Success -> {
+                        val updated = r.value.copy(email = r.value.email.ifBlank { valid.email })
+                        sessionStore.saveSession(updated)
+                        _uiState.update { it.copy(session = updated) }
+                        updated
+                    }
+                    is AuthResult.Failure -> null
+                }
+            } else {
+                null
+            }
+            if (refreshed != null) {
+                return block(refreshed.accessToken)
+            }
+            forceSignOut("Session expired. Sign in again.")
+        }
+        return first
+    }
+
+    fun sendEmailOtp(email: String) {
+        val trimmed = email.trim().lowercase()
         viewModelScope.launch {
-            repository.deleteLog(date.toString())
-        }
-    }
-
-    fun togglePeriodToday() {
-        val state = uiState.value
-        val today = state.today
-        val existing = state.logs[today]
-        val nextFlow = if (existing?.flow?.isPeriodFlow == true) {
-            FlowLevel.NONE
-        } else {
-            FlowLevel.MEDIUM
-        }
-        val updated = (existing ?: DailyLog(dateIso = today.toString())).copy(flow = nextFlow)
-        saveLog(updated)
-    }
-
-    fun updateSettings(settings: CycleSettings) {
-        viewModelScope.launch {
-            repository.updateSettings(settings)
-        }
-    }
-
-    fun updateShareOptions(options: PartnerShareOptions) {
-        viewModelScope.launch {
-            repository.updateShareOptions(options)
-        }
-    }
-
-    fun importPartnerCode(rawCode: String) {
-        PartnerShareCodec.decode(rawCode)
-            .onSuccess { snapshot ->
-                partnerImportError.value = null
-                viewModelScope.launch {
-                    repository.saveImportedPartnerSnapshot(snapshot)
+            _uiState.update {
+                it.copy(authLoading = true, authError = null, authInfo = null, pendingEmail = trimmed)
+            }
+            when (val res = authClient.sendEmailOtp(trimmed)) {
+                is AuthResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authStep = AuthStep.VERIFY_OTP,
+                            authInfo = "Enter the verification code sent to $trimmed."
+                        )
+                    }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update {
+                        it.copy(authLoading = false, authError = res.message)
+                    }
                 }
             }
-            .onFailure { error ->
-                partnerImportError.value = error.message ?: "Invalid share code."
+        }
+    }
+
+    fun verifyEmailOtp(code: String) {
+        val email = _uiState.value.pendingEmail
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            when (val res = authClient.verifyEmailOtp(email, code)) {
+                is AuthResult.Success -> {
+                    sessionStore.saveSession(res.value)
+                    _uiState.update {
+                        it.copy(
+                            authLoading = false,
+                            authStep = AuthStep.AUTHENTICATED,
+                            session = res.value,
+                            authError = null,
+                            authInfo = null,
+                            requiresReauthForDeletion = false
+                        )
+                    }
+                    refreshOwnerData()
+                    _uiState.value.pendingInviteToken?.let { redeemInviteToken(it) }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update {
+                        it.copy(authLoading = false, authError = res.message)
+                    }
+                }
             }
-    }
-
-    fun loadDemoPartnerSnapshot() {
-        partnerImportError.value = null
-        val demo = PartnerShareCodec.sampleSnapshot(LocalDate.now())
-        viewModelScope.launch {
-            repository.saveImportedPartnerSnapshot(demo)
         }
     }
 
-    fun clearPartnerSnapshot() {
-        partnerImportError.value = null
-        viewModelScope.launch {
-            repository.saveImportedPartnerSnapshot(null)
+    fun returnToEmailEntry() {
+        _uiState.update {
+            it.copy(authStep = AuthStep.ENTER_EMAIL, authError = null, authInfo = null)
         }
     }
 
-    fun dismissPartnerError() {
-        partnerImportError.value = null
+    fun signOut() {
+        viewModelScope.launch {
+            val token = _uiState.value.session?.accessToken
+            if (!token.isNullOrBlank()) {
+                authClient.signOut(token)
+            }
+            forceSignOut(null)
+        }
+    }
+
+    private suspend fun forceSignOut(reason: String?) {
+        sessionStore.clearAll()
+        _uiState.value = TrackerUiState(
+            authStep = AuthStep.ENTER_EMAIL,
+            authError = reason,
+            pendingInviteToken = _uiState.value.pendingInviteToken
+        )
+    }
+
+    fun refreshOwnerData() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null, today = LocalDate.now()) }
+
+            val onboardingRes = withValidToken { apiClient.getOnboarding(it) }
+            if (onboardingRes is ApiResult.DeletionPending) {
+                _uiState.update {
+                    it.copy(syncLoading = false, deletionPending = true, onboardingLoaded = true)
+                }
+                return@launch
+            }
+            if (onboardingRes is ApiResult.NetworkError || onboardingRes is ApiResult.Error) {
+                val msg = when (onboardingRes) {
+                    is ApiResult.NetworkError -> onboardingRes.message
+                    is ApiResult.Error -> onboardingRes.message
+                    else -> "Sync failed."
+                }
+                _uiState.update { it.copy(syncLoading = false, syncError = msg) }
+                return@launch
+            }
+            if (onboardingRes !is ApiResult.Success) {
+                _uiState.update { it.copy(syncLoading = false) }
+                return@launch
+            }
+
+            val onboarding = onboardingRes.data
+            val periodsRes = withValidToken { apiClient.getPeriods(it) }
+            val forecastRes = withValidToken { apiClient.getForecast(it) }
+            val carePrefsRes = withValidToken { apiClient.getCarePreferences(it) }
+            val sharesRes = withValidToken { apiClient.getShares(it) }
+
+            val periods = (periodsRes as? ApiResult.Success)?.data ?: _uiState.value.periods
+            val forecast = (forecastRes as? ApiResult.Success)?.data
+                ?: CycleForecastEngine.compute(periods, onboarding.usualCycleLength)
+            val carePrefs = (carePrefsRes as? ApiResult.Success)?.data ?: _uiState.value.carePreferences
+            val shares = (sharesRes as? ApiResult.Success)?.data ?: _uiState.value.shares
+
+            val anyError = listOf(periodsRes, forecastRes, carePrefsRes, sharesRes).firstNotNullOfOrNull { res ->
+                when (res) {
+                    is ApiResult.NetworkError -> res.message
+                    is ApiResult.Error -> res.message
+                    else -> null
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    syncLoading = false,
+                    syncError = anyError,
+                    onboarding = onboarding,
+                    onboardingLoaded = true,
+                    periods = periods,
+                    forecast = forecast,
+                    carePreferences = carePrefs,
+                    shares = shares,
+                    deletionPending = false
+                )
+            }
+            persistOwnerCache()
+        }
+    }
+
+    fun completeOnboarding(startDate: String?, usualCycleLength: Int?) {
+        val cleanStart = startDate?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanStart != null && runCatching { LocalDate.parse(cleanStart) }.isFailure) {
+            _uiState.update { it.copy(onboardingError = "Use YYYY-MM-DD format for the start date.") }
+            return
+        }
+        if (usualCycleLength != null && usualCycleLength !in 15..90) {
+            _uiState.update { it.copy(onboardingError = "Usual cycle length must be between 15 and 90 days.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(onboardingSubmitting = true, onboardingError = null) }
+            val tz = ZoneId.systemDefault().id
+            when (val res = withValidToken {
+                apiClient.completeOnboarding(
+                    accessToken = it,
+                    usualCycleLength = usualCycleLength,
+                    startDate = cleanStart,
+                    timeZone = tz
+                )
+            }) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            onboardingSubmitting = false,
+                            onboarding = res.data,
+                            onboardingLoaded = true
+                        )
+                    }
+                    refreshOwnerData()
+                }
+                is ApiResult.Conflict -> {
+                    if (res.code == "ONBOARDING_ALREADY_COMPLETED") {
+                        _uiState.update {
+                            it.copy(
+                                onboardingSubmitting = false,
+                                onboarding = it.onboarding.copy(completed = true),
+                                onboardingLoaded = true
+                            )
+                        }
+                        refreshOwnerData()
+                    } else {
+                        _uiState.update { it.copy(onboardingSubmitting = false, onboardingError = res.message) }
+                    }
+                }
+                is ApiResult.DeletionPending -> {
+                    _uiState.update { it.copy(onboardingSubmitting = false, deletionPending = true) }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update { it.copy(onboardingSubmitting = false, onboardingError = res.message) }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(onboardingSubmitting = false, onboardingError = res.message) }
+                }
+                else -> {
+                    _uiState.update { it.copy(onboardingSubmitting = false) }
+                }
+            }
+        }
+    }
+
+    fun logPeriodStartToday() {
+        val today = LocalDate.now().toString()
+        val id = UUID.randomUUID().toString()
+        upsertPeriod(
+            id = id,
+            startsOn = today,
+            endsOn = null,
+            expectedRevision = 0,
+            deleted = false,
+            successMessage = "Period start logged"
+        )
+    }
+
+    fun endActivePeriodToday() {
+        val open = _uiState.value.openPeriod ?: return
+        val today = LocalDate.now().toString()
+        if (today < open.startsOn) {
+            _uiState.update { it.copy(syncError = "End date cannot be before start date.") }
+            return
+        }
+        upsertPeriod(
+            id = open.id,
+            startsOn = open.startsOn,
+            endsOn = today,
+            expectedRevision = open.revision,
+            deleted = false,
+            successMessage = "Period end logged"
+        )
+    }
+
+    fun upsertPeriod(
+        id: String,
+        startsOn: String,
+        endsOn: String?,
+        expectedRevision: Int,
+        deleted: Boolean = false,
+        successMessage: String = "Period saved"
+    ) {
+        val cleanEnd = endsOn?.trim()?.takeIf { it.isNotEmpty() }
+        if (runCatching { LocalDate.parse(startsOn) }.isFailure) {
+            _uiState.update { it.copy(syncError = "Enter a valid start date (YYYY-MM-DD).") }
+            return
+        }
+        if (cleanEnd != null) {
+            val endDate = runCatching { LocalDate.parse(cleanEnd) }.getOrNull()
+            val startDate = LocalDate.parse(startsOn)
+            if (endDate == null || endDate.isBefore(startDate)) {
+                _uiState.update { it.copy(syncError = "End date must be on or after the start date.") }
+                return
+            }
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null, conflictNotice = null) }
+            when (val res = withValidToken {
+                apiClient.upsertPeriod(
+                    accessToken = it,
+                    id = id,
+                    startsOn = startsOn,
+                    endsOn = cleanEnd,
+                    expectedRevision = expectedRevision,
+                    deleted = deleted
+                )
+            }) {
+                is ApiResult.Success -> {
+                    val saved = res.data
+                    val updatedList = _uiState.value.periods
+                        .filterNot { it.id == saved.id } + saved
+                    val forecastRes = withValidToken { apiClient.getForecast(it) }
+                    val forecast = (forecastRes as? ApiResult.Success)?.data
+                        ?: CycleForecastEngine.compute(updatedList, _uiState.value.onboarding.usualCycleLength)
+
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            periods = updatedList,
+                            forecast = forecast,
+                            statusBanner = successMessage
+                        )
+                    }
+                    persistOwnerCache()
+                }
+                is ApiResult.RevisionConflict -> {
+                    val serverPeriod = res.current
+                    val merged = if (serverPeriod != null) {
+                        _uiState.value.periods.filterNot { it.id == serverPeriod.id } + serverPeriod
+                    } else {
+                        _uiState.value.periods
+                    }
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            periods = merged,
+                            conflictNotice = ConflictNotice(
+                                periodId = id,
+                                message = "This period changed on another device. Server state was loaded.",
+                                serverPeriod = serverPeriod
+                            )
+                        )
+                    }
+                    persistOwnerCache()
+                }
+                is ApiResult.Conflict -> {
+                    _uiState.update {
+                        it.copy(syncLoading = false, syncError = res.message)
+                    }
+                }
+                is ApiResult.DeletionPending -> {
+                    _uiState.update { it.copy(syncLoading = false, deletionPending = true) }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                }
+                else -> {
+                    _uiState.update { it.copy(syncLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun deletePeriod(period: PeriodRecord) {
+        upsertPeriod(
+            id = period.id,
+            startsOn = period.startsOn,
+            endsOn = period.endsOn,
+            expectedRevision = period.revision,
+            deleted = true,
+            successMessage = "Period deleted"
+        )
+    }
+
+    fun toggleCareCategoryHidden(category: String, hidden: Boolean) {
+        val current = _uiState.value.carePreferences.hiddenCategories.toMutableSet()
+        if (hidden) current.add(category) else current.remove(category)
+        val nextList = current.sorted()
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null) }
+            when (val res = withValidToken { apiClient.updateCarePreferences(it, nextList) }) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            carePreferences = res.data,
+                            statusBanner = "Care preferences updated"
+                        )
+                    }
+                    persistOwnerCache()
+                }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                else -> _uiState.update { it.copy(syncLoading = false) }
+            }
+        }
+    }
+
+    fun createShare(showWindow: Boolean, showCare: Boolean, supportRequest: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null) }
+            when (val res = withValidToken {
+                apiClient.createShare(it, showWindow, showCare, supportRequest)
+            }) {
+                is ApiResult.Success -> {
+                    val created = res.data
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            shares = listOf(created.share) + it.shares.filterNot { s -> s.id == created.share.id },
+                            lastCreatedInviteToken = created.inviteToken,
+                            lastCreatedShareId = created.share.id,
+                            statusBanner = "24-hour invite created"
+                        )
+                    }
+                }
+                is ApiResult.RateLimited -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                else -> _uiState.update { it.copy(syncLoading = false) }
+            }
+        }
+    }
+
+    fun updateShare(shareId: String, showWindow: Boolean, showCare: Boolean, supportRequest: String?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null) }
+            when (val res = withValidToken {
+                apiClient.updateShare(it, shareId, showWindow, showCare, supportRequest)
+            }) {
+                is ApiResult.Success -> {
+                    val updated = res.data
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            shares = it.shares.map { s -> if (s.id == updated.id) updated else s },
+                            statusBanner = "Share permissions updated"
+                        )
+                    }
+                }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                else -> _uiState.update { it.copy(syncLoading = false) }
+            }
+        }
+    }
+
+    fun revokeShare(shareId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null) }
+            when (val res = withValidToken { apiClient.revokeShare(it, shareId) }) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            shares = it.shares.filterNot { s -> s.id == shareId },
+                            lastCreatedInviteToken = if (it.lastCreatedShareId == shareId) null else it.lastCreatedInviteToken,
+                            statusBanner = "Sharing stopped"
+                        )
+                    }
+                }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                else -> _uiState.update { it.copy(syncLoading = false) }
+            }
+        }
+    }
+
+    fun clearDisplayedInviteToken() {
+        _uiState.update { it.copy(lastCreatedInviteToken = null, lastCreatedShareId = null) }
+    }
+
+    fun redeemInviteToken(rawInput: String) {
+        val token = extractTokenFromText(rawInput)
+        if (token.length < 16) {
+            _uiState.update { it.copy(partnerError = "Paste a valid invite link or invite token.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(partnerLoading = true, partnerError = null, pendingInviteToken = null) }
+            when (val res = withValidToken { apiClient.redeemShare(it, token) }) {
+                is ApiResult.Success -> {
+                    val shareId = res.data.id
+                    _uiState.update { it.copy(activePartnerShareId = shareId) }
+                    refreshPartnerView(shareId)
+                }
+                is ApiResult.NotFound -> {
+                    _uiState.update {
+                        it.copy(
+                            partnerLoading = false,
+                            partnerError = "Invite expired, revoked, or already claimed. Ask for a new invite."
+                        )
+                    }
+                }
+                is ApiResult.Conflict -> {
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                }
+                is ApiResult.RateLimited -> {
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                }
+                else -> {
+                    _uiState.update { it.copy(partnerLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun refreshPartnerView(overrideShareId: String? = null) {
+        val shareId = overrideShareId ?: _uiState.value.activePartnerShareId ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(partnerLoading = true, partnerError = null) }
+            val viewRes = withValidToken { apiClient.getSharedView(it, shareId) }
+            if (viewRes is ApiResult.NotFound) {
+                // Revoked or unavailable: clear immediately from memory.
+                _uiState.update {
+                    it.copy(
+                        partnerLoading = false,
+                        activePartnerShareId = null,
+                        partnerSharedView = null,
+                        partnerSharedCare = null,
+                        partnerError = "Shared access was revoked or is no longer available."
+                    )
+                }
+                return@launch
+            }
+            if (viewRes is ApiResult.NetworkError) {
+                // Offline clears partner view per privacy spec.
+                _uiState.update {
+                    it.copy(
+                        partnerLoading = false,
+                        partnerSharedView = null,
+                        partnerSharedCare = null,
+                        partnerError = "Offline. Partner data is not stored on this device."
+                    )
+                }
+                return@launch
+            }
+            if (viewRes !is ApiResult.Success) {
+                _uiState.update {
+                    it.copy(
+                        partnerLoading = false,
+                        partnerSharedView = null,
+                        partnerSharedCare = null,
+                        partnerError = (viewRes as? ApiResult.Error)?.message ?: "Could not load shared view."
+                    )
+                }
+                return@launch
+            }
+
+            val careRes = withValidToken { apiClient.getSharedCare(it, shareId) }
+            val care = when (careRes) {
+                is ApiResult.Success -> careRes.data
+                is ApiResult.NotFound -> {
+                    _uiState.update {
+                        it.copy(
+                            partnerLoading = false,
+                            activePartnerShareId = null,
+                            partnerSharedView = null,
+                            partnerSharedCare = null,
+                            partnerError = "Shared access was revoked or is no longer available."
+                        )
+                    }
+                    return@launch
+                }
+                else -> SharedCare(active = false, products = emptyList())
+            }
+
+            _uiState.update {
+                it.copy(
+                    partnerLoading = false,
+                    activePartnerShareId = shareId,
+                    partnerSharedView = viewRes.data,
+                    partnerSharedCare = care,
+                    partnerError = null
+                )
+            }
+        }
+    }
+
+    fun leavePartnerShare() {
+        val shareId = _uiState.value.activePartnerShareId ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(partnerLoading = true, partnerError = null) }
+            withValidToken { apiClient.revokeShare(it, shareId) }
+            _uiState.update {
+                it.copy(
+                    partnerLoading = false,
+                    activePartnerShareId = null,
+                    partnerSharedView = null,
+                    partnerSharedCare = null,
+                    statusBanner = "Left partner share"
+                )
+            }
+        }
+    }
+
+    fun createExport() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(exportLoading = true, syncError = null) }
+            when (val res = withValidToken { apiClient.createExport(it) }) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            exportLoading = false,
+                            lastExport = res.data,
+                            statusBanner = "Private 24-hour export created"
+                        )
+                    }
+                }
+                is ApiResult.DeletionPending -> _uiState.update { it.copy(exportLoading = false, deletionPending = true) }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(exportLoading = false, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(exportLoading = false, syncError = res.message) }
+                else -> _uiState.update { it.copy(exportLoading = false) }
+            }
+        }
+    }
+
+    fun deleteAccount() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncLoading = true, syncError = null, requiresReauthForDeletion = false) }
+            when (val res = withValidToken { apiClient.deleteAccount(it) }) {
+                is ApiResult.Success -> {
+                    if (res.data == AccountDeleteStatus.DELETED) {
+                        forceSignOut("Your account and synced data were deleted.")
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                syncLoading = false,
+                                deletionPending = true,
+                                statusBanner = "Account deletion is in progress."
+                            )
+                        }
+                    }
+                }
+                is ApiResult.Unauthorized -> {
+                    if (res.code == "REAUTHENTICATION_REQUIRED") {
+                        _uiState.update {
+                            it.copy(
+                                syncLoading = false,
+                                requiresReauthForDeletion = true,
+                                syncError = "Sign in with a fresh email code before deleting your account."
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                    }
+                }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                else -> _uiState.update { it.copy(syncLoading = false) }
+            }
+        }
+    }
+
+    fun dismissBanner() {
+        _uiState.update { it.copy(statusBanner = null, syncError = null, conflictNotice = null) }
+    }
+
+    private suspend fun persistOwnerCache() {
+        val state = _uiState.value
+        val userId = state.session?.userId ?: return
+        sessionStore.saveOwnerCache(
+            OwnerCacheState(
+                userId = userId,
+                onboarding = state.onboarding,
+                periods = state.periods,
+                forecast = state.forecast,
+                carePreferences = state.carePreferences
+            )
+        )
+    }
+
+    companion object {
+        fun extractInviteToken(uri: Uri): String? {
+            uri.getQueryParameter("token")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            val segments = uri.pathSegments
+            val inviteIndex = segments.indexOf("invite")
+            if (inviteIndex >= 0 && inviteIndex + 1 < segments.size) {
+                return segments[inviteIndex + 1].trim().takeIf { it.isNotEmpty() }
+            }
+            return null
+        }
+
+        fun extractTokenFromText(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("lunara://")) {
+                val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
+                if (parsed != null) {
+                    extractInviteToken(parsed)?.let { return it }
+                }
+            }
+            return trimmed
+        }
     }
 }

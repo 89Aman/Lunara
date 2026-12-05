@@ -9,6 +9,23 @@ import { InMemoryStorageClient } from '../../src/services/storage.js';
 export const TEST_ISSUER = 'https://test-project.supabase.co/auth/v1';
 export const TEST_AUDIENCE = 'authenticated';
 
+export interface MintTokenOptions {
+  sub: string;
+  issuer?: string;
+  audience?: string;
+  role?: string | null;
+  email?: string | null;
+  isAnonymous?: boolean;
+  emailVerified?: boolean | null;
+  includeMetadataEmailVerified?: boolean;
+  iat?: number;
+  authTime?: number | null;
+  amr?: Array<{ method: string; timestamp: number }> | null;
+  exp?: number;
+  privateKey?: CryptoKey;
+  alg?: string;
+}
+
 export interface TestContext {
   app: FastifyInstance;
   repository: InMemoryTrackerRepository;
@@ -18,16 +35,7 @@ export interface TestContext {
   publicKey: CryptoKey;
   now: Date;
   setNow(date: Date): void;
-  mintToken(options: {
-    sub: string;
-    issuer?: string;
-    audience?: string;
-    iat?: number;
-    authTime?: number;
-    exp?: number;
-    privateKey?: CryptoKey;
-    alg?: string;
-  }): Promise<string>;
+  mintToken(options: MintTokenOptions): Promise<string>;
 }
 
 export async function createTestContext(overrides?: {
@@ -36,6 +44,11 @@ export async function createTestContext(overrides?: {
   rateLimitShareRedeemMax?: number;
   loggerStream?: NodeJS.WritableStream;
   logLevel?: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  requireEmailVerified?: boolean;
+  androidAppPackageName?: string;
+  androidAppSha256CertFingerprints?: string[];
+  inviteFallbackDownloadUrl?: string;
+  appPublicName?: string;
 }): Promise<TestContext> {
   const { privateKey, publicKey } = await generateKeyPair('ES256');
   const repository = new InMemoryTrackerRepository();
@@ -48,6 +61,7 @@ export async function createTestContext(overrides?: {
     issuer: TEST_ISSUER,
     audience: TEST_AUDIENCE,
     keyResolver: publicKey,
+    requireEmailVerified: overrides?.requireEmailVerified ?? true,
     now: () => currentNow
   });
 
@@ -59,6 +73,10 @@ export async function createTestContext(overrides?: {
     logLevel: overrides?.logLevel ?? 'silent',
     rateLimitShareCreateMax: overrides?.rateLimitShareCreateMax ?? 10,
     rateLimitShareRedeemMax: overrides?.rateLimitShareRedeemMax ?? 15,
+    androidAppPackageName: overrides?.androidAppPackageName,
+    androidAppSha256CertFingerprints: overrides?.androidAppSha256CertFingerprints ?? [],
+    inviteFallbackDownloadUrl: overrides?.inviteFallbackDownloadUrl,
+    appPublicName: overrides?.appPublicName ?? 'Stardust',
     now: () => currentNow
   };
   if (overrides?.loggerStream) {
@@ -67,23 +85,43 @@ export async function createTestContext(overrides?: {
 
   const app = await buildApp(appOptions);
 
-  async function mintToken(opts: {
-    sub: string;
-    issuer?: string;
-    audience?: string;
-    iat?: number;
-    authTime?: number;
-    exp?: number;
-    privateKey?: CryptoKey;
-    alg?: string;
-  }): Promise<string> {
+  async function mintToken(opts: MintTokenOptions): Promise<string> {
     const nowSec = Math.floor(currentNow.getTime() / 1000);
     const iat = opts.iat ?? nowSec;
     const exp = opts.exp ?? nowSec + 3600;
 
     const payload: Record<string, unknown> = {};
-    if (opts.authTime !== undefined) {
+
+    if (opts.role !== null) {
+      payload['role'] = opts.role ?? 'authenticated';
+    }
+
+    if (opts.email !== null) {
+      payload['email'] = opts.email ?? `user-${opts.sub.slice(0, 8)}@example.com`;
+    }
+
+    payload['is_anonymous'] = opts.isAnonymous ?? false;
+
+    if (opts.emailVerified !== undefined) {
+      if (opts.emailVerified !== null) {
+        payload['email_verified'] = opts.emailVerified;
+      }
+    } else if (opts.amr === null) {
+      payload['email_verified'] = true;
+    }
+
+    if (opts.authTime !== undefined && opts.authTime !== null) {
       payload['auth_time'] = opts.authTime;
+    }
+
+    if (opts.amr !== undefined) {
+      if (opts.amr !== null) {
+        payload['amr'] = opts.amr;
+      }
+    } else if (opts.authTime === undefined) {
+      payload['amr'] = [{ method: 'otp', timestamp: iat }];
+    } else if (opts.emailVerified === undefined) {
+      payload['email_verified'] = true;
     }
 
     return new SignJWT(payload)

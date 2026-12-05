@@ -1,15 +1,22 @@
+import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
+import { filterCareProducts, isCarePeriodActive } from '../domain/care.js';
 import { computeForecast, FORECAST_MAX_STARTS, toPartnerForecast } from '../domain/forecast.js';
 import type { LocalDate } from '../domain/date.js';
 import type {
+  CarePreferences,
+  CareProduct,
   DeletionRecord,
+  OnboardingState,
   PeriodRecord,
   PeriodUpsertInput,
   PeriodUpsertResult,
   ShareRecord
 } from '../domain/types.js';
 import type {
+  OnboardingCompleteResult,
   OwnerExportSnapshot,
+  SharedCareReadResult,
   SharedReadResult,
   ShareCreateResult,
   ShareRedeemResult,
@@ -33,8 +40,24 @@ interface ShareRow {
   partner_id: string | null;
   expires_at: Date | string;
   show_window: boolean;
+  show_care: boolean;
   support_request: string | null;
   revoked_at: Date | string | null;
+}
+
+interface ProfileRow {
+  owner_id: string;
+  onboarding_completed_at: Date | string | null;
+  usual_cycle_length: number | null;
+  time_zone: string;
+}
+
+interface CareProductRow {
+  id: string;
+  name: string;
+  pack_size: string;
+  category: string;
+  url: string;
 }
 
 interface DeletionRow {
@@ -64,8 +87,19 @@ function mapShareRow(row: ShareRow): ShareRecord {
     partnerId: row.partner_id,
     expiresAt: toIsoString(row.expires_at),
     showWindow: row.show_window,
+    showCare: row.show_care,
     supportRequest: row.support_request,
     revokedAt: row.revoked_at === null ? null : toIsoString(row.revoked_at)
+  };
+}
+
+function mapCareProductRow(row: CareProductRow): CareProduct {
+  return {
+    id: row.id,
+    name: row.name,
+    packSize: row.pack_size,
+    category: row.category,
+    url: row.url
   };
 }
 
@@ -116,6 +150,117 @@ export class PgTrackerRepository implements TrackerRepository {
     return res.rows[0]?.exists ?? false;
   }
 
+  async getOnboarding(
+    ownerId: string
+  ): Promise<{ status: 'ok'; onboarding: OnboardingState } | { status: 'deletion_pending' }> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const res = await client.query<ProfileRow>(
+        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, time_zone
+         FROM tracker.profiles
+         WHERE owner_id = $1`,
+        [ownerId]
+      );
+      const row = res.rows[0];
+      return {
+        status: 'ok',
+        onboarding: {
+          completed: row?.onboarding_completed_at != null,
+          usualCycleLength: row?.usual_cycle_length ?? null
+        }
+      };
+    });
+  }
+
+  async completeOnboarding(input: {
+    ownerId: string;
+    usualCycleLength: number | null;
+    startDate: LocalDate | null;
+    timeZone?: string | undefined;
+    now: Date;
+  }): Promise<OnboardingCompleteResult> {
+    return this.withTransaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 1001))', [
+        input.ownerId
+      ]);
+
+      if (await this.isDeletionPendingClient(client, input.ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const profileRes = await client.query<ProfileRow>(
+        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, time_zone
+         FROM tracker.profiles
+         WHERE owner_id = $1
+         FOR UPDATE`,
+        [input.ownerId]
+      );
+      const existing = profileRes.rows[0];
+      if (existing?.onboarding_completed_at != null) {
+        return { status: 'already_completed' };
+      }
+
+      if (input.startDate !== null) {
+        const exactRes = await client.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+             FROM tracker.periods
+             WHERE owner_id = $1
+               AND NOT deleted
+               AND starts_on = $2::date
+           ) AS exists`,
+          [input.ownerId, input.startDate]
+        );
+
+        if (!exactRes.rows[0]?.exists) {
+          const overlap = await client.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1
+               FROM tracker.periods
+               WHERE owner_id = $1
+                 AND NOT deleted
+                 AND starts_on <= $2::date
+                 AND COALESCE(ends_on, starts_on) >= $2::date
+             ) AS exists`,
+            [input.ownerId, input.startDate]
+          );
+          if (overlap.rows[0]?.exists) {
+            return { status: 'overlap' };
+          }
+
+          await client.query(
+            `INSERT INTO tracker.periods (id, owner_id, starts_on, ends_on, revision, deleted)
+             VALUES ($1, $2, $3::date, NULL, 1, false)`,
+            [randomUUID(), input.ownerId, input.startDate]
+          );
+        }
+      }
+
+      const timeZone = input.timeZone ?? existing?.time_zone ?? 'UTC';
+      await client.query(
+        `INSERT INTO tracker.profiles (owner_id, onboarding_completed_at, usual_cycle_length, time_zone, updated_at)
+         VALUES ($1, $2, $3, $4, $2)
+         ON CONFLICT (owner_id) DO UPDATE
+         SET onboarding_completed_at = EXCLUDED.onboarding_completed_at,
+             usual_cycle_length = EXCLUDED.usual_cycle_length,
+             time_zone = EXCLUDED.time_zone,
+             updated_at = EXCLUDED.updated_at`,
+        [input.ownerId, input.now, input.usualCycleLength, timeZone]
+      );
+
+      return {
+        status: 'completed',
+        onboarding: {
+          completed: true,
+          usualCycleLength: input.usualCycleLength
+        }
+      };
+    });
+  }
+
   async listOwnerPeriods(
     ownerId: string
   ): Promise<{ status: 'ok'; periods: PeriodRecord[] } | { status: 'deletion_pending' }> {
@@ -153,6 +298,98 @@ export class PgTrackerRepository implements TrackerRepository {
         [ownerId, limit]
       );
       return { status: 'ok', starts: res.rows.map((r) => r.starts_on) };
+    });
+  }
+
+  async getOwnerForecastInputs(
+    ownerId: string,
+    limit: number
+  ): Promise<
+    { status: 'ok'; starts: LocalDate[]; usualCycleLength: number | null } | { status: 'deletion_pending' }
+  > {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const startsRes = await client.query<{ starts_on: string }>(
+        `SELECT starts_on::text AS starts_on
+         FROM tracker.periods
+         WHERE owner_id = $1 AND NOT deleted
+         ORDER BY starts_on DESC
+         LIMIT $2`,
+        [ownerId, limit]
+      );
+
+      const profileRes = await client.query<{ usual_cycle_length: number | null }>(
+        `SELECT usual_cycle_length
+         FROM tracker.profiles
+         WHERE owner_id = $1`,
+        [ownerId]
+      );
+
+      return {
+        status: 'ok',
+        starts: startsRes.rows.map((r) => r.starts_on),
+        usualCycleLength: profileRes.rows[0]?.usual_cycle_length ?? null
+      };
+    });
+  }
+
+  async getCarePreferences(
+    ownerId: string
+  ): Promise<{ status: 'ok'; preferences: CarePreferences } | { status: 'deletion_pending' }> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const res = await client.query<{ hidden_categories: string[] }>(
+        `SELECT hidden_categories
+         FROM tracker.care_preferences
+         WHERE owner_id = $1`,
+        [ownerId]
+      );
+
+      return {
+        status: 'ok',
+        preferences: {
+          hiddenCategories: res.rows[0]?.hidden_categories ?? []
+        }
+      };
+    });
+  }
+
+  async updateCarePreferences(input: {
+    ownerId: string;
+    hiddenCategories: string[];
+    now: Date;
+  }): Promise<{ status: 'ok'; preferences: CarePreferences } | { status: 'deletion_pending' }> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, input.ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const normalized = Array.from(
+        new Set(input.hiddenCategories.map((c) => c.trim().toLowerCase()).filter((c) => c.length > 0))
+      );
+
+      const res = await client.query<{ hidden_categories: string[] }>(
+        `INSERT INTO tracker.care_preferences (owner_id, hidden_categories, updated_at)
+         VALUES ($1, $2::text[], $3)
+         ON CONFLICT (owner_id) DO UPDATE
+         SET hidden_categories = EXCLUDED.hidden_categories,
+             updated_at = EXCLUDED.updated_at
+         RETURNING hidden_categories`,
+        [input.ownerId, normalized, input.now]
+      );
+
+      return {
+        status: 'ok',
+        preferences: {
+          hiddenCategories: res.rows[0]?.hidden_categories ?? []
+        }
+      };
     });
   }
 
@@ -254,6 +491,7 @@ export class PgTrackerRepository implements TrackerRepository {
     inviteDigest: Buffer;
     expiresAt: Date;
     showWindow: boolean;
+    showCare: boolean;
     supportRequest: string | null;
   }): Promise<ShareCreateResult> {
     return this.withTransaction(async (client) => {
@@ -262,10 +500,17 @@ export class PgTrackerRepository implements TrackerRepository {
       }
 
       const res = await client.query<ShareRow>(
-        `INSERT INTO tracker.shares (owner_id, invite_digest, expires_at, show_window, support_request)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, owner_id, partner_id, expires_at, show_window, support_request, revoked_at`,
-        [input.ownerId, input.inviteDigest, input.expiresAt, input.showWindow, input.supportRequest]
+        `INSERT INTO tracker.shares (owner_id, invite_digest, expires_at, show_window, show_care, support_request)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, owner_id, partner_id, expires_at, show_window, show_care, support_request, revoked_at`,
+        [
+          input.ownerId,
+          input.inviteDigest,
+          input.expiresAt,
+          input.showWindow,
+          input.showCare,
+          input.supportRequest
+        ]
       );
       return { status: 'created', share: mapShareRow(res.rows[0]!) };
     });
@@ -280,7 +525,7 @@ export class PgTrackerRepository implements TrackerRepository {
       }
 
       const res = await client.query<ShareRow>(
-        `SELECT id, owner_id, partner_id, expires_at, show_window, support_request, revoked_at
+        `SELECT id, owner_id, partner_id, expires_at, show_window, show_care, support_request, revoked_at
          FROM tracker.shares
          WHERE owner_id = $1 AND revoked_at IS NULL
          ORDER BY expires_at DESC`,
@@ -312,7 +557,7 @@ export class PgTrackerRepository implements TrackerRepository {
              AND NOT EXISTS (
                SELECT 1 FROM tracker.deletions d WHERE d.owner_id = s.owner_id
              )
-           RETURNING s.id, s.owner_id, s.partner_id, s.expires_at, s.show_window, s.support_request, s.revoked_at`,
+           RETURNING s.id, s.owner_id, s.partner_id, s.expires_at, s.show_window, s.show_care, s.support_request, s.revoked_at`,
           [input.inviteDigest, input.partnerId, input.now]
         );
 
@@ -334,6 +579,7 @@ export class PgTrackerRepository implements TrackerRepository {
     shareId: string;
     ownerId: string;
     showWindow: boolean;
+    showCare: boolean;
     supportRequest: string | null;
   }): Promise<ShareUpdateResult> {
     return this.withTransaction(async (client) => {
@@ -344,10 +590,11 @@ export class PgTrackerRepository implements TrackerRepository {
       const res = await client.query<ShareRow>(
         `UPDATE tracker.shares
          SET show_window = $3,
-             support_request = $4
+             show_care = $4,
+             support_request = $5
          WHERE id = $1 AND owner_id = $2 AND revoked_at IS NULL
-         RETURNING id, owner_id, partner_id, expires_at, show_window, support_request, revoked_at`,
-        [input.shareId, input.ownerId, input.showWindow, input.supportRequest]
+         RETURNING id, owner_id, partner_id, expires_at, show_window, show_care, support_request, revoked_at`,
+        [input.shareId, input.ownerId, input.showWindow, input.showCare, input.supportRequest]
       );
       const row = res.rows[0];
       if (!row) {
@@ -420,7 +667,16 @@ export class PgTrackerRepository implements TrackerRepository {
            LIMIT $2`,
           [share.owner_id, FORECAST_MAX_STARTS]
         );
-        const ownerForecast = computeForecast(startsRes.rows.map((r) => r.starts_on));
+        const profileRes = await client.query<{ usual_cycle_length: number | null }>(
+          `SELECT usual_cycle_length
+           FROM tracker.profiles
+           WHERE owner_id = $1`,
+          [share.owner_id]
+        );
+        const ownerForecast = computeForecast(
+          startsRes.rows.map((r) => r.starts_on),
+          profileRes.rows[0]?.usual_cycle_length ?? null
+        );
         forecast = toPartnerForecast(ownerForecast);
       }
 
@@ -431,6 +687,97 @@ export class PgTrackerRepository implements TrackerRepository {
           forecast,
           supportRequest: share.support_request
         }
+      };
+    });
+  }
+
+  async getSharedCare(input: {
+    shareId: string;
+    partnerId: string;
+    now: Date;
+  }): Promise<SharedCareReadResult> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, input.partnerId)) {
+        return { status: 'not_found' };
+      }
+
+      const shareRes = await client.query<{
+        id: string;
+        owner_id: string;
+        show_care: boolean;
+      }>(
+        `SELECT s.id, s.owner_id, s.show_care
+         FROM tracker.shares s
+         WHERE s.id = $1
+           AND s.partner_id = $2
+           AND s.revoked_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM tracker.deletions d WHERE d.owner_id = s.owner_id
+           )`,
+        [input.shareId, input.partnerId]
+      );
+
+      const share = shareRes.rows[0];
+      if (!share) {
+        return { status: 'not_found' };
+      }
+
+      if (!share.show_care) {
+        return {
+          status: 'ok',
+          care: { active: false, products: [] }
+        };
+      }
+
+      const latestPeriodRes = await client.query<PeriodRow>(
+        `SELECT id, owner_id, starts_on::text AS starts_on, ends_on::text AS ends_on, revision, deleted
+         FROM tracker.periods
+         WHERE owner_id = $1 AND NOT deleted
+         ORDER BY starts_on DESC
+         LIMIT 1`,
+        [share.owner_id]
+      );
+
+      const profileRes = await client.query<{ time_zone: string }>(
+        `SELECT time_zone
+         FROM tracker.profiles
+         WHERE owner_id = $1`,
+        [share.owner_id]
+      );
+
+      const latestPeriod = latestPeriodRes.rows[0] ? mapPeriodRow(latestPeriodRes.rows[0]) : null;
+      const timeZone = profileRes.rows[0]?.time_zone ?? 'UTC';
+
+      if (!isCarePeriodActive(latestPeriod, input.now, timeZone)) {
+        return {
+          status: 'ok',
+          care: { active: false, products: [] }
+        };
+      }
+
+      const prefRes = await client.query<{ hidden_categories: string[] }>(
+        `SELECT hidden_categories
+         FROM tracker.care_preferences
+         WHERE owner_id = $1`,
+        [share.owner_id]
+      );
+
+      const productsRes = await client.query<CareProductRow>(
+        `SELECT id, name, pack_size, category, url
+         FROM tracker.care_products
+         WHERE active
+         ORDER BY sort_order ASC, id ASC`
+      );
+
+      const hiddenCategories = prefRes.rows[0]?.hidden_categories ?? [];
+      const products = filterCareProducts(
+        productsRes.rows.map(mapCareProductRow),
+        hiddenCategories
+      );
+
+      return {
+        status: 'ok',
+        care: { active: true, products }
       };
     });
   }
@@ -457,7 +804,17 @@ export class PgTrackerRepository implements TrackerRepository {
         [ownerId]
       );
 
-      const value = await exporter({ periods: res.rows.map(mapPeriodRow) });
+      const profileRes = await client.query<{ usual_cycle_length: number | null }>(
+        `SELECT usual_cycle_length
+         FROM tracker.profiles
+         WHERE owner_id = $1`,
+        [ownerId]
+      );
+
+      const value = await exporter({
+        periods: res.rows.map(mapPeriodRow),
+        usualCycleLength: profileRes.rows[0]?.usual_cycle_length ?? null
+      });
       return { status: 'ok', value };
     });
   }
@@ -505,6 +862,8 @@ export class PgTrackerRepository implements TrackerRepository {
       await client.query('DELETE FROM tracker.shares WHERE owner_id = $1 OR partner_id = $1', [
         ownerId
       ]);
+      await client.query('DELETE FROM tracker.care_preferences WHERE owner_id = $1', [ownerId]);
+      await client.query('DELETE FROM tracker.profiles WHERE owner_id = $1', [ownerId]);
       await client.query('DELETE FROM tracker.deletions WHERE owner_id = $1', [ownerId]);
     });
   }

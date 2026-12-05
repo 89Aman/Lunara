@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AuthError, isFreshAuth, type AuthUser, type TokenVerifier } from '../auth/jwt.js';
 import { generateInviteToken, hashInviteToken } from '../auth/tokens.js';
 import type { TrackerRepository } from '../db/repository.js';
-import { compareLocalDates, isValidLocalDate } from '../domain/date.js';
+import { compareLocalDates, isValidLocalDate, isValidTimeZone } from '../domain/date.js';
 import { computeForecast, FORECAST_MAX_STARTS } from '../domain/forecast.js';
 import type { RateLimiter } from '../middleware/rate-limit.js';
 import type { AuthAdminClient } from '../services/auth-admin.js';
@@ -39,6 +39,22 @@ const periodPutBodySchema = z
     }
   );
 
+const onboardingPutBodySchema = z.object({
+  usualCycleLength: z.number().int().min(15).max(90).nullable(),
+  startDate: localDateSchema.nullable(),
+  timeZone: z
+    .string()
+    .trim()
+    .refine(isValidTimeZone, {
+      message: 'Must be a valid IANA time zone'
+    })
+    .optional()
+});
+
+const carePreferencesPutBodySchema = z.object({
+  hiddenCategories: z.array(z.string().trim().min(1).max(64)).max(50)
+});
+
 const supportRequestSchema = z
   .string()
   .trim()
@@ -50,19 +66,21 @@ const supportRequestSchema = z
 const shareCreateBodySchema = z
   .object({
     showWindow: z.boolean().default(false),
+    showCare: z.boolean().default(false),
     supportRequest: supportRequestSchema
   })
-  .refine((data) => data.showWindow || data.supportRequest !== null, {
-    message: 'At least one field (showWindow or supportRequest) must be selected'
+  .refine((data) => data.showWindow || data.showCare || data.supportRequest !== null, {
+    message: 'At least one field (showWindow, showCare, or supportRequest) must be selected'
   });
 
 const shareUpdateBodySchema = z
   .object({
-    showWindow: z.boolean(),
+    showWindow: z.boolean().default(false),
+    showCare: z.boolean().default(false),
     supportRequest: supportRequestSchema
   })
-  .refine((data) => data.showWindow || data.supportRequest !== null, {
-    message: 'At least one field (showWindow or supportRequest) must be selected'
+  .refine((data) => data.showWindow || data.showCare || data.supportRequest !== null, {
+    message: 'At least one field (showWindow, showCare, or supportRequest) must be selected'
   });
 
 const shareRedeemBodySchema = z.object({
@@ -114,6 +132,103 @@ export async function registerV1Routes(
       }
       return sendError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
     }
+  });
+
+  // GET /v1/onboarding - Owner onboarding status and usual cycle length.
+  app.get('/onboarding', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.getOnboarding(ownerId);
+
+    if (result.status === 'deletion_pending') {
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    return reply.code(200).send(result.onboarding);
+  });
+
+  // PUT /v1/onboarding - Transactionally complete onboarding exactly once while retaining prior starts.
+  app.put('/onboarding', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const bodyResult = onboardingPutBodySchema.safeParse(request.body);
+    if (!bodyResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid onboarding payload', {
+        issues: bodyResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.completeOnboarding({
+      ownerId,
+      usualCycleLength: bodyResult.data.usualCycleLength,
+      startDate: bodyResult.data.startDate,
+      timeZone: bodyResult.data.timeZone,
+      now: nowFn()
+    });
+
+    switch (result.status) {
+      case 'deletion_pending':
+        return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+      case 'already_completed':
+        return sendError(
+          reply,
+          409,
+          'ONBOARDING_ALREADY_COMPLETED',
+          'Onboarding has already been completed'
+        );
+      case 'overlap':
+        return sendError(
+          reply,
+          409,
+          'OVERLAPPING_PERIOD',
+          'Onboarding startDate overlaps an existing active period'
+        );
+      case 'completed':
+        return reply.code(200).send(result.onboarding);
+    }
+  });
+
+  // GET /v1/care/preferences - Owner care category preferences.
+  app.get('/care/preferences', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.getCarePreferences(ownerId);
+
+    if (result.status === 'deletion_pending') {
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    return reply.code(200).send(result.preferences);
+  });
+
+  // PUT /v1/care/preferences - Update hidden care categories for owner.
+  app.put('/care/preferences', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const bodyResult = carePreferencesPutBodySchema.safeParse(request.body);
+    if (!bodyResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid care preferences payload', {
+        issues: bodyResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.updateCarePreferences({
+      ownerId,
+      hiddenCategories: bodyResult.data.hiddenCategories,
+      now: nowFn()
+    });
+
+    if (result.status === 'deletion_pending') {
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    return reply.code(200).send(result.preferences);
   });
 
   // GET /v1/periods - Owner snapshot including revisions and tombstones.
@@ -182,17 +297,17 @@ export async function registerV1Routes(
     }
   });
 
-  // GET /v1/forecast - Derived forecast from latest seven confirmed starts.
+  // GET /v1/forecast - Derived forecast from latest confirmed starts and optional usual cycle length.
   app.get('/forecast', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const ownerId = request.authUser!.userId;
-    const startsResult = await deps.repository.listOwnerActiveStarts(ownerId, FORECAST_MAX_STARTS);
+    const inputsResult = await deps.repository.getOwnerForecastInputs(ownerId, FORECAST_MAX_STARTS);
 
-    if (startsResult.status === 'deletion_pending') {
+    if (inputsResult.status === 'deletion_pending') {
       return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
     }
 
-    const forecast = computeForecast(startsResult.starts);
+    const forecast = computeForecast(inputsResult.starts, inputsResult.usualCycleLength);
     return reply.code(200).send({ forecast });
   });
 
@@ -238,6 +353,7 @@ export async function registerV1Routes(
       inviteDigest: digest,
       expiresAt,
       showWindow: bodyResult.data.showWindow,
+      showCare: bodyResult.data.showCare,
       supportRequest: bodyResult.data.supportRequest
     });
 
@@ -296,6 +412,7 @@ export async function registerV1Routes(
           share: {
             id: redeemed.share.id,
             showWindow: redeemed.share.showWindow,
+            showCare: redeemed.share.showCare,
             supportRequest: redeemed.share.supportRequest
           }
         });
@@ -325,6 +442,7 @@ export async function registerV1Routes(
       shareId: paramsResult.data.id,
       ownerId,
       showWindow: bodyResult.data.showWindow,
+      showCare: bodyResult.data.showCare,
       supportRequest: bodyResult.data.supportRequest
     });
 
@@ -386,6 +504,28 @@ export async function registerV1Routes(
     });
   });
 
+  // GET /v1/shared/:id/care - Partner care status and filtered products without any health dates.
+  app.get('/shared/:id/care', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const paramsResult = uuidParamSchema.safeParse(request.params);
+    if (!paramsResult.success) {
+      return sendError(reply, 400, 'INVALID_SHARE_ID', 'Share id must be a valid UUID');
+    }
+
+    const partnerId = request.authUser!.userId;
+    const result = await deps.repository.getSharedCare({
+      shareId: paramsResult.data.id,
+      partnerId,
+      now: nowFn()
+    });
+
+    if (result.status === 'not_found') {
+      return sendError(reply, 404, 'SHARED_VIEW_UNAVAILABLE', 'Shared view is not available');
+    }
+
+    return reply.code(200).send(result.care);
+  });
+
   // POST /v1/exports - Serialize owner history to private Storage, serialized with account deletion.
   app.post('/exports', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -401,7 +541,7 @@ export async function registerV1Routes(
       const activeStarts = snapshot.periods
         .filter((p) => !p.deleted)
         .map((p) => p.startsOn);
-      const forecast = computeForecast(activeStarts);
+      const forecast = computeForecast(activeStarts, snapshot.usualCycleLength);
 
       const payload = JSON.stringify({
         schemaVersion: 1,

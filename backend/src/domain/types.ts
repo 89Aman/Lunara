@@ -32,8 +32,31 @@ export interface ShareRecord {
   partnerId: string | null;
   expiresAt: string;
   showWindow: boolean;
+  showCare: boolean;
   supportRequest: string | null;
   revokedAt: string | null;
+}
+
+export interface OnboardingState {
+  completed: boolean;
+  usualCycleLength: number | null;
+}
+
+export interface CareProduct {
+  id: string;
+  name: string;
+  packSize: string;
+  category: string;
+  url: string;
+}
+
+export interface CarePreferences {
+  hiddenCategories: string[];
+}
+
+export interface SharedCareResult {
+  active: boolean;
+  products: CareProduct[];
 }
 
 export interface SharedViewResult {

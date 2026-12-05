@@ -1,8 +1,32 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun configValue(key: String, defaultValue: String): String {
+    val fromGradle = providers.gradleProperty(key).orNull
+    val fromEnv = System.getenv(key)
+    val fromLocal = localProps.getProperty(key)
+    return (fromGradle ?: fromEnv ?: fromLocal ?: defaultValue).trim()
+}
+
+fun escapeBuildConfig(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+val apiBaseUrl = configValue("LUNARA_API_BASE_URL", "http://10.0.2.2:8080")
+val supabaseUrl = configValue("LUNARA_SUPABASE_URL", "http://10.0.2.2:8081")
+val supabaseAnonKey = configValue("LUNARA_SUPABASE_ANON_KEY", "local-dev-anon-key")
+val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara.app")
 
 android {
     namespace = "com.lunara.tracker"
@@ -13,10 +37,17 @@ android {
         applicationId = "com.lunara.tracker"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "API_BASE_URL", "\"${escapeBuildConfig(apiBaseUrl)}\"")
+        buildConfigField("String", "SUPABASE_URL", "\"${escapeBuildConfig(supabaseUrl)}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${escapeBuildConfig(supabaseAnonKey)}\"")
+        buildConfigField("String", "APP_LINK_HOST", "\"${escapeBuildConfig(appLinkHost)}\"")
+
+        manifestPlaceholders["appLinkHost"] = appLinkHost
     }
 
     buildTypes {
@@ -36,6 +67,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -66,6 +98,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

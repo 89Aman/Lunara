@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,10 +39,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
@@ -61,17 +65,26 @@ private val DayHeaders = listOf("S", "M", "T", "W", "T", "F", "S")
 @Composable
 fun CalendarScreen(
     uiState: TrackerUiState,
-    onEditDate: (LocalDate) -> Unit,
-    onDeleteDate: (LocalDate) -> Unit,
+    onCreatePeriodOnDate: (LocalDate) -> Unit,
+    onEditPeriod: (PeriodRecord) -> Unit,
+    onDeletePeriod: (PeriodRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var displayedMonth by remember { mutableStateOf(YearMonth.from(uiState.today)) }
     var selectedDate by remember { mutableStateOf(uiState.today) }
 
+    val confirmedPeriods = uiState.activePeriods
+    val predictedStart = uiState.forecast.predictedStartOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val windowStart = uiState.forecast.windowStartOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val windowEnd = uiState.forecast.windowEndOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+    val periodForDate = remember(confirmedPeriods, selectedDate) {
+        findPeriodContaining(confirmedPeriods, selectedDate)
+    }
+
     val daysInMonth = displayedMonth.lengthOfMonth()
     val firstDayOffset = displayedMonth.atDay(1).dayOfWeek.value % 7
     val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
-    val selectedLog = uiState.logs[selectedDate]
 
     LazyColumn(
         modifier = modifier
@@ -151,41 +164,37 @@ fun CalendarScreen(
                         }
                     }
 
-                    for (weekStart in 0 until totalCells step 7) {
+                    val weeks = totalCells / 7
+                    for (week in 0 until weeks) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            for (dayOffset in 0 until 7) {
-                                val cellIndex = weekStart + dayOffset
+                            for (dayOfWeek in 0 until 7) {
+                                val cellIndex = week * 7 + dayOfWeek
                                 val dayNumber = cellIndex - firstDayOffset + 1
-                                if (dayNumber in 1..daysInMonth) {
+                                if (dayNumber < 1 || dayNumber > daysInMonth) {
+                                    Spacer(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                    )
+                                } else {
                                     val date = displayedMonth.atDay(dayNumber)
-                                    val log = uiState.logs[date]
-                                    val isLoggedPeriod = log?.flow?.isPeriodFlow == true
-                                    val isPredictedPeriod = uiState.forecast.predictedPeriods.any {
-                                        it.contains(date)
-                                    }
-                                    val isFertile = uiState.forecast.fertileWindow?.contains(date) == true
-                                    val isOvulation = uiState.forecast.ovulationDate == date
-                                    val hasOtherLog = log != null && !isLoggedPeriod
-                                    val isToday = date == uiState.today
+                                    val isConfirmed = findPeriodContaining(confirmedPeriods, date) != null
+                                    val isPredicted = !isConfirmed && isDateInPredicted(date, predictedStart, windowStart, windowEnd)
                                     val isSelected = date == selectedDate
+                                    val isToday = date == uiState.today
 
                                     CalendarDayCell(
-                                        dayNumber = dayNumber,
-                                        isLoggedPeriod = isLoggedPeriod,
-                                        isPredictedPeriod = isPredictedPeriod,
-                                        isFertile = isFertile,
-                                        isOvulation = isOvulation,
-                                        hasOtherLog = hasOtherLog,
-                                        isToday = isToday,
+                                        date = date,
+                                        isConfirmed = isConfirmed,
+                                        isPredicted = isPredicted,
                                         isSelected = isSelected,
+                                        isToday = isToday,
                                         onClick = { selectedDate = date },
                                         modifier = Modifier.weight(1f)
                                     )
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -195,128 +204,190 @@ fun CalendarScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LegendItem(color = LunaraColors.PeriodRose, label = "Period")
-                        LegendItem(color = LunaraColors.PredictedRoseTint, label = "Predicted", border = LunaraColors.PredictedRose)
-                        LegendItem(color = LunaraColors.FertileTealTint, label = "Fertile", border = LunaraColors.FertileTeal)
-                        LegendItem(color = LunaraColors.IndigoSoft, label = "Logged")
+                        LegendItem(
+                            label = "Confirmed period (solid)",
+                            solid = true
+                        )
+                        LegendItem(
+                            label = "Estimated next start (dotted)",
+                            solid = false
+                        )
                     }
                 }
             }
         }
 
         item {
-            SelectedDateCard(
-                date = selectedDate,
-                uiState = uiState,
-                hasLog = selectedLog != null,
-                onEdit = { onEditDate(selectedDate) },
-                onDelete = { onDeleteDate(selectedDate) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun CalendarDayCell(
-    dayNumber: Int,
-    isLoggedPeriod: Boolean,
-    isPredictedPeriod: Boolean,
-    isFertile: Boolean,
-    isOvulation: Boolean,
-    hasOtherLog: Boolean,
-    isToday: Boolean,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val backgroundColor = when {
-        isLoggedPeriod -> LunaraColors.PeriodRose
-        isPredictedPeriod -> LunaraColors.PredictedRoseTint
-        isFertile -> LunaraColors.FertileTealTint
-        else -> Color.Transparent
-    }
-    val textColor = when {
-        isLoggedPeriod -> Color.White
-        isPredictedPeriod -> LunaraColors.PeriodRose
-        isFertile -> LunaraColors.FertileTeal
-        else -> LunaraColors.InkPrimary
-    }
-    val borderColor = when {
-        isSelected -> LunaraColors.IndigoDeep
-        isToday -> LunaraColors.IndigoSoft
-        isPredictedPeriod && !isLoggedPeriod -> LunaraColors.PredictedRose
-        else -> Color.Transparent
-    }
-
-    Box(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(CircleShape)
-            .background(backgroundColor)
-            .then(
-                if (borderColor != Color.Transparent) {
-                    Modifier.border(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = borderColor,
-                        shape = CircleShape
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+                border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = selectedDate.format(SelectedDateFormatter),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = LunaraColors.InkPrimary
                     )
-                } else {
-                    Modifier
-                }
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = dayNumber.toString(),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (isSelected || isToday || isLoggedPeriod) {
-                        FontWeight.Bold
-                    } else {
-                        FontWeight.Normal
-                    }
-                ),
-                color = textColor
-            )
-            if (hasOtherLog || isOvulation) {
-                Spacer(modifier = Modifier.height(1.dp))
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isOvulation) LunaraColors.FertileTeal else LunaraColors.IndigoSoft
+
+                    if (periodForDate != null) {
+                        Text(
+                            text = if (periodForDate.endsOn != null) {
+                                "Confirmed period: ${periodForDate.startsOn} to ${periodForDate.endsOn}"
+                            } else {
+                                "Confirmed period started ${periodForDate.startsOn} (ongoing)"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LunaraColors.InkSecondary
                         )
-                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Button(
+                                onClick = { onEditPeriod(periodForDate) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(22.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+                            ) {
+                                Text("Edit Period")
+                            }
+                            OutlinedButton(
+                                onClick = { onDeletePeriod(periodForDate) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(22.dp),
+                                border = BorderStroke(1.dp, LunaraColors.PeriodRose)
+                            ) {
+                                Text("Delete", color = LunaraColors.PeriodRose)
+                            }
+                        }
+                    } else {
+                        val isPredicted = isDateInPredicted(selectedDate, predictedStart, windowStart, windowEnd)
+                        Text(
+                            text = if (isPredicted) {
+                                "Estimated next-start window (planning estimate only)."
+                            } else {
+                                "No confirmed period on this date."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LunaraColors.InkSecondary
+                        )
+                        Button(
+                            onClick = { onCreatePeriodOnDate(selectedDate) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.PeriodRose)
+                        ) {
+                            Text("Log Confirmed Period Here")
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LegendItem(
-    color: Color,
-    label: String,
-    border: Color? = null
+private fun CalendarDayCell(
+    date: LocalDate,
+    isConfirmed: Boolean,
+    isPredicted: Boolean,
+    isSelected: Boolean,
+    isToday: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val label = buildString {
+        append(date.format(SelectedDateFormatter))
+        if (isToday) append(", today")
+        if (isConfirmed) append(", confirmed period")
+        else if (isPredicted) append(", estimated next start")
+    }
+
+    val bgColor = when {
+        isConfirmed -> LunaraColors.PeriodRose
+        isPredicted -> LunaraColors.PredictedRoseTint
+        isSelected -> LunaraColors.IndigoTint
+        else -> Color.Transparent
+    }
+    val textColor = when {
+        isConfirmed -> Color.White
+        isSelected -> LunaraColors.IndigoDeep
+        else -> LunaraColors.InkPrimary
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(CircleShape)
+            .background(bgColor)
+            .then(
+                if (isPredicted) {
+                    Modifier.drawBehind {
+                        drawCircle(
+                            color = LunaraColors.PredictedRose,
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                            )
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (isSelected) {
+                    Modifier.border(2.dp, LunaraColors.IndigoDeep, CircleShape)
+                } else if (isToday && !isConfirmed) {
+                    Modifier.border(1.dp, LunaraColors.IndigoSoft, CircleShape)
+                } else {
+                    Modifier
+                }
+            )
+            .semantics { contentDescription = label }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = date.dayOfMonth.toString(),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (isSelected || isToday || isConfirmed) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = textColor
+        )
+    }
+}
+
+@Composable
+private fun LegendItem(label: String, solid: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(10.dp)
+                .size(12.dp)
                 .clip(CircleShape)
-                .background(color)
+                .background(if (solid) LunaraColors.PeriodRose else LunaraColors.PredictedRoseTint)
                 .then(
-                    if (border != null) {
-                        Modifier.border(1.dp, border, CircleShape)
+                    if (!solid) {
+                        Modifier.drawBehind {
+                            drawCircle(
+                                color = LunaraColors.PredictedRose,
+                                style = Stroke(
+                                    width = 1.5.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                                )
+                            )
+                        }
                     } else {
                         Modifier
                     }
@@ -324,109 +395,28 @@ private fun LegendItem(
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = LunaraColors.InkSecondary
         )
     }
 }
 
-@Composable
-private fun SelectedDateCard(
+private fun findPeriodContaining(periods: List<PeriodRecord>, date: LocalDate): PeriodRecord? {
+    return periods.firstOrNull { period ->
+        val start = runCatching { LocalDate.parse(period.startsOn) }.getOrNull() ?: return@firstOrNull false
+        val end = period.endsOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: start
+        !date.isBefore(start) && !date.isAfter(end)
+    }
+}
+
+private fun isDateInPredicted(
     date: LocalDate,
-    uiState: TrackerUiState,
-    hasLog: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val log = uiState.logs[date]
-    val tags = buildList {
-        if (log?.flow?.isPeriodFlow == true) add("Logged Period (${log.flow.label})")
-        if (uiState.forecast.predictedPeriods.any { it.contains(date) }) add("Predicted Period")
-        if (uiState.forecast.ovulationDate == date) {
-            add("Estimated Ovulation")
-        } else if (uiState.forecast.fertileWindow?.contains(date) == true) {
-            add("Fertile Window")
-        }
+    predictedStart: LocalDate?,
+    windowStart: LocalDate?,
+    windowEnd: LocalDate?
+): Boolean {
+    if (windowStart != null && windowEnd != null) {
+        return !date.isBefore(windowStart) && !date.isAfter(windowEnd)
     }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = date.format(SelectedDateFormatter),
-                style = MaterialTheme.typography.titleMedium,
-                color = LunaraColors.InkPrimary
-            )
-
-            if (tags.isNotEmpty()) {
-                Text(
-                    text = tags.joinToString(" • "),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LunaraColors.IndigoSoft
-                )
-            }
-
-            if (log != null) {
-                Text(
-                    text = buildLogSummary(log),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = LunaraColors.InkPrimary
-                )
-                if (log.note.isNotBlank()) {
-                    Text(
-                        text = log.note,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LunaraColors.InkSecondary
-                    )
-                }
-            } else {
-                Text(
-                    text = "No log recorded for this date.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LunaraColors.InkSecondary
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onEdit,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LunaraColors.IndigoNight
-                    )
-                ) {
-                    Text(if (hasLog) "Edit Log" else "Log Date")
-                }
-                if (hasLog) {
-                    OutlinedButton(
-                        onClick = onDelete,
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.dp, LunaraColors.PeriodRose),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = LunaraColors.PeriodRose
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Delete log",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("Delete")
-                    }
-                }
-            }
-        }
-    }
+    return predictedStart != null && date == predictedStart
 }

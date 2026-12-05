@@ -8,6 +8,7 @@ export const REDACT_PATHS = [
   'req.body.inviteToken',
   'req.body.startsOn',
   'req.body.endsOn',
+  'req.body.startDate',
   'req.body.supportRequest',
   'req.body.email',
   'res.body.inviteToken',
@@ -17,6 +18,7 @@ export const REDACT_PATHS = [
   '*.inviteToken',
   '*.startsOn',
   '*.endsOn',
+  '*.startDate',
   '*.supportRequest',
   '*.email'
 ];

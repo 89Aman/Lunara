@@ -1,190 +1,141 @@
 package com.lunara.tracker.domain
 
-import com.lunara.tracker.model.CycleSettings
-import com.lunara.tracker.model.DailyLog
+import com.lunara.tracker.model.OwnerForecast
+import com.lunara.tracker.model.PartnerForecast
+import com.lunara.tracker.model.PeriodRecord
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
-data class PeriodWindow(
-    val start: LocalDate,
-    val end: LocalDate
-) {
-    fun contains(date: LocalDate): Boolean = !date.isBefore(start) && !date.isAfter(end)
-
-    val lengthDays: Int
-        get() = ChronoUnit.DAYS.between(start, end).toInt() + 1
-}
-
-enum class CyclePhase(val label: String, val guidance: String) {
-    MENSTRUAL(
-        label = "Menstrual",
-        guidance = "Rest, hydrate, and track flow changes as your cycle begins."
-    ),
-    FOLLICULAR(
-        label = "Follicular",
-        guidance = "Energy often rises as your body prepares for ovulation."
-    ),
-    OVULATION(
-        label = "Fertile Window",
-        guidance = "Estimated peak fertility window based on your cycle pattern."
-    ),
-    LUTEAL(
-        label = "Luteal",
-        guidance = "Pre-period phase. Note mood shifts, cramps, or fatigue early."
-    ),
-    UNKNOWN(
-        label = "Ready to Track",
-        guidance = "Log your first period day to personalize cycle phase and forecasts."
-    )
-}
-
-data class CycleForecast(
-    val averageCycleLength: Int,
-    val averagePeriodLength: Int,
-    val completedCycleCount: Int,
-    val loggedPeriods: List<PeriodWindow>,
-    val lastPeriodStart: LocalDate?,
-    val currentCycleDay: Int?,
-    val currentPhase: CyclePhase,
-    val nextPeriodWindow: PeriodWindow?,
-    val predictedPeriods: List<PeriodWindow>,
-    val fertileWindow: PeriodWindow?,
-    val ovulationDate: LocalDate?,
-    val daysUntilNextPeriod: Long?
-)
-
+/**
+ * Timezone-independent calendar arithmetic matching backend/src/domain/forecast.ts.
+ * Never fabricates dates and excludes fertility/ovulation calculations.
+ */
 object CycleForecastEngine {
-
-    private const val MIN_VALID_CYCLE_DAYS = 18
-    private const val MAX_VALID_CYCLE_DAYS = 60
-    private const val MAX_CYCLES_FOR_AVERAGE = 6
-    private const val FORECAST_CYCLES_AHEAD = 3
-    private const val LUTEAL_PHASE_ESTIMATE_DAYS = 14L
+    const val FORECAST_MAX_STARTS = 7
+    const val FORECAST_MIN_INTERVALS = 1
+    const val FORECAST_RANGE_MIN_INTERVALS = 3
+    const val FORECAST_MIN_STARTS = FORECAST_MIN_INTERVALS + 1
 
     fun compute(
-        logs: Map<LocalDate, DailyLog>,
-        settings: CycleSettings,
-        today: LocalDate
-    ): CycleForecast {
-        val safeSettings = settings.sanitized()
-        val periodDates = logs.entries
-            .filter { it.value.flow.isPeriodFlow }
-            .map { it.key }
-            .sorted()
+        periods: List<PeriodRecord>,
+        usualCycleLength: Int? = null
+    ): OwnerForecast {
+        val starts = periods
+            .asSequence()
+            .filter { !it.deleted }
+            .mapNotNull { runCatching { LocalDate.parse(it.startsOn) }.getOrNull() }
+            .distinct()
+            .sortedDescending()
+            .take(FORECAST_MAX_STARTS)
+            .toList()
 
-        val loggedPeriods = groupIntoPeriodWindows(periodDates)
-        if (loggedPeriods.isEmpty()) {
-            return CycleForecast(
-                averageCycleLength = safeSettings.defaultCycleLengthDays,
-                averagePeriodLength = safeSettings.defaultPeriodLengthDays,
-                completedCycleCount = 0,
-                loggedPeriods = emptyList(),
-                lastPeriodStart = null,
-                currentCycleDay = null,
-                currentPhase = CyclePhase.UNKNOWN,
-                nextPeriodWindow = null,
-                predictedPeriods = emptyList(),
-                fertileWindow = null,
-                ovulationDate = null,
-                daysUntilNextPeriod = null
+        return computeFromStartDates(starts, usualCycleLength)
+    }
+
+    fun computeFromStartDates(
+        confirmedStartDates: List<LocalDate>,
+        usualCycleLength: Int? = null
+    ): OwnerForecast {
+        val latestStarts = confirmedStartDates
+            .distinct()
+            .sortedDescending()
+            .take(FORECAST_MAX_STARTS)
+
+        val hasUsualLength = usualCycleLength != null && usualCycleLength in 15..90
+
+        if (latestStarts.isEmpty()) {
+            val requiredStarts = if (hasUsualLength) 1 else FORECAST_MIN_STARTS
+            return OwnerForecast(
+                status = "insufficient_history",
+                requiredStarts = requiredStarts,
+                observedStarts = 0,
+                startsNeeded = requiredStarts,
+                observedIntervals = 0
             )
         }
 
-        val cycleLengths = loggedPeriods
-            .zipWithNext { prev, next ->
-                ChronoUnit.DAYS.between(prev.start, next.start).toInt()
+        val chronological = latestStarts.reversed()
+        val intervals = mutableListOf<Int>()
+        for (i in 1 until chronological.size) {
+            val diff = ChronoUnit.DAYS.between(chronological[i - 1], chronological[i]).toInt()
+            if (diff > 0) {
+                intervals.add(diff)
             }
-            .filter { it in MIN_VALID_CYCLE_DAYS..MAX_VALID_CYCLE_DAYS }
-            .takeLast(MAX_CYCLES_FOR_AVERAGE)
+        }
 
-        val averageCycleLength = if (cycleLengths.isNotEmpty()) {
-            cycleLengths.average().roundToInt().coerceIn(21, 45)
+        val latestStart = chronological.last()
+
+        if (intervals.size < FORECAST_MIN_INTERVALS) {
+            if (hasUsualLength) {
+                return OwnerForecast(
+                    status = "ready",
+                    latestStartOn = latestStart.toString(),
+                    predictedStartOn = latestStart.plusDays(usualCycleLength!!.toLong()).toString(),
+                    windowStartOn = null,
+                    windowEndOn = null,
+                    medianIntervalDays = usualCycleLength,
+                    shortestIntervalDays = null,
+                    longestIntervalDays = null,
+                    observedStarts = chronological.size,
+                    observedIntervals = 0
+                )
+            }
+
+            return OwnerForecast(
+                status = "insufficient_history",
+                requiredStarts = FORECAST_MIN_STARTS,
+                observedStarts = chronological.size,
+                startsNeeded = maxOf(1, FORECAST_MIN_STARTS - chronological.size),
+                observedIntervals = intervals.size
+            )
+        }
+
+        val sortedIntervals = intervals.sorted()
+        val mid = sortedIntervals.size / 2
+        val rawMedian = if (sortedIntervals.size % 2 == 1) {
+            sortedIntervals[mid].toDouble()
         } else {
-            safeSettings.defaultCycleLengthDays
+            (sortedIntervals[mid - 1] + sortedIntervals[mid]) / 2.0
         }
+        val medianDays = rawMedian.roundToInt()
+        val hasRange = intervals.size >= FORECAST_RANGE_MIN_INTERVALS
+        val shortest = if (hasRange) sortedIntervals.first() else null
+        val longest = if (hasRange) sortedIntervals.last() else null
 
-        val recentPeriodLengths = loggedPeriods
-            .map { it.lengthDays }
-            .filter { it in 2..10 }
-            .takeLast(MAX_CYCLES_FOR_AVERAGE)
-
-        val averagePeriodLength = if (recentPeriodLengths.isNotEmpty()) {
-            recentPeriodLengths.average().roundToInt().coerceIn(2, 10)
-        } else {
-            safeSettings.defaultPeriodLengthDays
-        }
-
-        val referencePeriod = loggedPeriods.lastOrNull { !it.start.isAfter(today) }
-            ?: loggedPeriods.last()
-        val lastPeriodStart = referencePeriod.start
-
-        var nextStart = lastPeriodStart.plusDays(averageCycleLength.toLong())
-        while (nextStart.isBefore(today)) {
-            nextStart = nextStart.plusDays(averageCycleLength.toLong())
-        }
-
-        val predictedPeriods = (0 until FORECAST_CYCLES_AHEAD).map { index ->
-            val start = nextStart.plusDays(index.toLong() * averageCycleLength.toLong())
-            val end = start.plusDays((averagePeriodLength - 1).toLong())
-            PeriodWindow(start = start, end = end)
-        }
-
-        val nextPeriodWindow = predictedPeriods.first()
-        val ovulationDate = nextPeriodWindow.start.minusDays(LUTEAL_PHASE_ESTIMATE_DAYS)
-        val fertileWindow = PeriodWindow(
-            start = ovulationDate.minusDays(5),
-            end = ovulationDate.plusDays(1)
-        )
-
-        val daysSinceStart = ChronoUnit.DAYS.between(lastPeriodStart, today).toInt()
-        val currentCycleDay = if (daysSinceStart >= 0) daysSinceStart + 1 else null
-
-        val isTodayLoggedPeriod = logs[today]?.flow?.isPeriodFlow == true
-        val currentPhase = when {
-            isTodayLoggedPeriod -> CyclePhase.MENSTRUAL
-            currentCycleDay != null && currentCycleDay <= averagePeriodLength -> CyclePhase.MENSTRUAL
-            fertileWindow.contains(today) -> CyclePhase.OVULATION
-            today.isBefore(fertileWindow.start) -> CyclePhase.FOLLICULAR
-            else -> CyclePhase.LUTEAL
-        }
-
-        val daysUntilNextPeriod = ChronoUnit.DAYS.between(today, nextPeriodWindow.start)
-
-        return CycleForecast(
-            averageCycleLength = averageCycleLength,
-            averagePeriodLength = averagePeriodLength,
-            completedCycleCount = cycleLengths.size,
-            loggedPeriods = loggedPeriods,
-            lastPeriodStart = lastPeriodStart,
-            currentCycleDay = currentCycleDay,
-            currentPhase = currentPhase,
-            nextPeriodWindow = nextPeriodWindow,
-            predictedPeriods = predictedPeriods,
-            fertileWindow = fertileWindow,
-            ovulationDate = ovulationDate,
-            daysUntilNextPeriod = daysUntilNextPeriod
+        return OwnerForecast(
+            status = "ready",
+            latestStartOn = latestStart.toString(),
+            predictedStartOn = latestStart.plusDays(medianDays.toLong()).toString(),
+            windowStartOn = shortest?.let { latestStart.plusDays(it.toLong()).toString() },
+            windowEndOn = longest?.let { latestStart.plusDays(it.toLong()).toString() },
+            medianIntervalDays = medianDays,
+            shortestIntervalDays = shortest,
+            longestIntervalDays = longest,
+            observedStarts = chronological.size,
+            observedIntervals = intervals.size
         )
     }
 
-    internal fun groupIntoPeriodWindows(sortedDates: List<LocalDate>): List<PeriodWindow> {
-        if (sortedDates.isEmpty()) return emptyList()
-        val windows = mutableListOf<PeriodWindow>()
-        var windowStart = sortedDates.first()
-        var windowEnd = sortedDates.first()
-
-        for (i in 1 until sortedDates.size) {
-            val current = sortedDates[i]
-            val gap = ChronoUnit.DAYS.between(windowEnd, current)
-            if (gap <= 2L) {
-                windowEnd = current
-            } else {
-                windows += PeriodWindow(start = windowStart, end = windowEnd)
-                windowStart = current
-                windowEnd = current
-            }
+    fun toPartnerForecast(forecast: OwnerForecast): PartnerForecast {
+        if (!forecast.isReady) {
+            return PartnerForecast(
+                status = "insufficient_history",
+                requiredStarts = forecast.requiredStarts,
+                observedStarts = forecast.observedStarts,
+                startsNeeded = forecast.startsNeeded,
+                observedIntervals = forecast.observedIntervals
+            )
         }
-        windows += PeriodWindow(start = windowStart, end = windowEnd)
-        return windows
+        return PartnerForecast(
+            status = "ready",
+            predictedStartOn = forecast.predictedStartOn,
+            windowStartOn = forecast.windowStartOn,
+            windowEndOn = forecast.windowEndOn,
+            medianIntervalDays = forecast.medianIntervalDays,
+            shortestIntervalDays = forecast.shortestIntervalDays,
+            longestIntervalDays = forecast.longestIntervalDays,
+            observedIntervals = forecast.observedIntervals
+        )
     }
 }

@@ -11,14 +11,14 @@ steps:
     args:
       - build
       - -t
-      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${BUILD_ID}
       - .
 
   - name: gcr.io/cloud-builders/docker
     id: push-image
     args:
       - push
-      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${BUILD_ID}
 
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     id: resolve-digest-and-deploy
@@ -28,22 +28,22 @@ steps:
       - pipefail
       - -c
       - |
-        DIGEST=$(gcloud artifacts docker images describe \
-          "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}" \
+        DIGEST=$$(gcloud artifacts docker images describe \
+          "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${BUILD_ID}" \
           --format='value(image_summary.digest)')
-        IMMUTABLE_IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}@${DIGEST}"
-        echo "Deploying immutable image: ${IMMUTABLE_IMAGE}"
+        IMMUTABLE_IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}@$${DIGEST}"
+        echo "Deploying immutable image: $${IMMUTABLE_IMAGE}"
 
         gcloud run deploy "${_SERVICE_NAME}" \
           --region="${_REGION}" \
-          --image="${IMMUTABLE_IMAGE}" \
+          --image="$${IMMUTABLE_IMAGE}" \
           --allow-unauthenticated \
           --no-traffic \
           --tag=canary
 
         gcloud run jobs update "${_CLEANUP_JOB_NAME}" \
           --region="${_REGION}" \
-          --image="${IMMUTABLE_IMAGE}"
+          --image="$${IMMUTABLE_IMAGE}"
 
 images:
-  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${SHORT_SHA}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE_NAME}:${BUILD_ID}

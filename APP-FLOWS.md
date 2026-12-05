@@ -1,12 +1,27 @@
-# App flows
+# App Flows
 
-| Entry | Happy path | Recovery |
+## Navigation and session rules
+
+- **Authentication gate:** Owners and partners must authenticate with Supabase Auth (verified email OTP or active valid session) before opening onboarding, tracker, or shared screens. Guest mode and local guest-data import are excluded.
+- **Owner destinations:** Today, Calendar, and Sharing, with Settings accessible from Today.
+- **Partner view:** Read-only shared view refreshed on foreground and never persisted to disk.
+- **Sign-out:** Clears account-scoped local cache and session tokens, prompting before discarding unsynced edits.
+
+## Product flows
+
+| Flow | Happy path | Edge cases and recovery |
 |---|---|---|
-| First launch | Continue locally → Today → Log period → choose local calendar dates → save → Calendar. | Invalid end date stays in the editor with an inline explanation. |
-| Forecast | Today → estimated window → explanation with interval count and observed variation. | With fewer than four starts show the logging prompt. If the predicted window has passed, ask for an updated log. |
-| Sign in | Settings → email → enter Supabase OTP → preview local import → confirm → sync. | Preserve guest records on cancellation. Request a fresh code after expiry. Resolve conflicting dates before upload. |
-| Owner shares | Sharing → choose fields → preview → invite → partner redeems → owner sees active connection. | Show pending invites separately. Allow cancellation, field edits and Stop sharing. Require online confirmation for revocation. |
-| Partner joins | Open verified Android App Link → sign in → confirm → view permitted fields → refresh on foreground. | Expired or used invite offers a new invitation request. Offline or revoked access clears the view. Never persist partner data to disk. |
-| Export and delete | Settings → create private export → download. Delete account → reauthenticate → confirm → purge. | Show pending deletion while cleanup retries. Explain that downloaded copies are under the recipient’s control. |
+| Sign-in (Owner & Partner) | Launch → enter email → complete Supabase OTP verification or restore valid session → route to owner onboarding (first run), Today (returning owner), or partner join/view (invite link). | Expired or invalid OTP offers a new code. Unverified accounts cannot bypass the gate. Network failure displays inline retry. |
+| Single-screen onboarding (Owner) | Post-auth first run → single screen for optional confirmed start date and optional usual cycle length → finish → Today. Users may omit both during onboarding. | Omitting both fields is valid and opens Today with no fabricated dates. Invalid dates or lengths stay inline with an explanation. |
+| Logging & Calendar (Owner) | Today → log confirmed start and optional end date → sync via API → Calendar shows solid and dotted markers with accessible text labels. | End date before start date stays inline. Overlapping period or revision conflict returns server state (`409`) for explicit resolution. |
+| Forecast (Owner) | Today shows the next-start estimate and basis. ONE confirmed start + usual cycle length gives an immediate estimate anchored to that date (no range). 1–2 completed intervals show an early historical point estimate (no range). 3+ completed intervals (up to latest 6) show median plus descriptive range. | With neither history nor a stated usual cycle length (or no confirmed start), prompt for more information without fabricating dates. Past-due windows prompt for an updated log. Edits and deletes recompute immediately. |
+| Owner sharing & consent | Sharing → toggle forecast view, owner-written support request, and automatic care suggestions consent (all off by default) → preview partner view → issue 24-hour invite link → view active connection after redemption. | Pending invites display separately from active connections. Owner can cancel pending invites, edit toggles, or stop sharing (requires online confirmation); revocation applies on the next partner read. |
+| Partner join & care suggestions | Open verified Android App Link → complete Supabase Auth → `POST /v1/shares/redeem` → read permitted fields via `GET /v1/shared/{id}` and consent-gated suggestions (up to 4) via `GET /v1/shared/{id}/care` → tap opens public Blinkit URL externally. | Expired, revoked, or claimed invites prompt for a new invite. Offline or revoked state clears the partner view. Suggestions clear immediately on period end, deletion, consent/share revocation, or 7-day expiry; UI makes no claim of Blinkit cart integration. |
+| Export & account deletion (Owner) | Settings → `POST /v1/exports` → download private 24-hour JSON export from `tracker-exports`. Delete account → fresh auth check → confirm → `DELETE /v1/account` → purge DB, Storage, and Auth user. | UI notes downloaded copies remain under user control. Deferred cleanup (`202`) blocks reads/writes and shows pending status while the cleanup job retries. |
+| Two-build upgrade | Install signed build N+1 over signed build N → relaunch directly into authenticated state with preserved records and settings. | No forced re-onboarding, lost local preferences, or duplicate synced entries after upgrade. |
 
-Today, Calendar and Sharing are the main destinations. Settings is accessible from Today. Sign-out clears account-scoped local records and tokens. Prompt about pending edits before clearing.
+## Evidence and verification boundaries
+
+Flows above define target product behavior and are distinct from verified evidence. Only pre-auth welcome and sign-in sheets were observed in [reference/REFERENCE.md](reference/REFERENCE.md); post-auth flows in the reference APK remain unverified.
+
+Live cloud verification is pending.
