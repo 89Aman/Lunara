@@ -36,3 +36,4 @@ backend/sql/
 backend/scripts/
 backend/.env.example
 mascot-preview/
+figma-export/

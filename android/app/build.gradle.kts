@@ -28,6 +28,19 @@ val supabaseUrl = configValue("LUNARA_SUPABASE_URL", "http://10.0.2.2:8081")
 val supabaseAnonKey = configValue("LUNARA_SUPABASE_ANON_KEY", "local-dev-anon-key")
 val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara.app")
 
+val ciVersionCode = configValue("LUNARA_VERSION_CODE", "6").toIntOrNull() ?: 6
+val ciVersionName = configValue("LUNARA_VERSION_NAME", "1.5.0")
+
+val releaseKeystorePath = configValue("LUNARA_KEYSTORE_PATH", "")
+val releaseKeystorePassword = configValue("LUNARA_KEYSTORE_PASSWORD", "")
+val releaseKeyAlias = configValue("LUNARA_KEY_ALIAS", "")
+val releaseKeyPassword = configValue("LUNARA_KEY_PASSWORD", "")
+val hasReleaseSigning = releaseKeystorePath.isNotEmpty() &&
+    releaseKeystorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty() &&
+    file(releaseKeystorePath).exists()
+
 android {
     namespace = "com.lunara.tracker"
     compileSdk = 37
@@ -37,8 +50,8 @@ android {
         applicationId = "com.lunara.tracker"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -50,13 +63,28 @@ android {
         manifestPlaceholders["appLinkHost"] = appLinkHost
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
