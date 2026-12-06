@@ -1,6 +1,15 @@
 package com.lunara.tracker.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalContext
+import com.lunara.tracker.domain.CyclePhase
+import com.lunara.tracker.domain.WellnessEngine
+import com.lunara.tracker.model.WellnessArticle
+import com.lunara.tracker.model.WellnessFeed
+import com.lunara.tracker.model.WellnessTip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.lunara.tracker.domain.CosmicReading
 import com.lunara.tracker.model.UserProfile
+import com.lunara.tracker.ui.components.LunaraMascot
+import com.lunara.tracker.ui.components.MascotMood
 import com.lunara.tracker.ui.theme.LunaraColors
 import java.time.LocalDate
 
@@ -58,8 +69,11 @@ fun CosmosScreen(
     cosmicReading: CosmicReading,
     onSaveProfile: (UserProfile) -> Unit,
     modifier: Modifier = Modifier,
-    horoscopeLoading: Boolean = false
+    horoscopeLoading: Boolean = false,
+    wellnessFeed: WellnessFeed = WellnessEngine.defaultFeed,
+    currentPhase: CyclePhase = CyclePhase.NONE
 ) {
+    val context = LocalContext.current
     var quizOpen by rememberSaveable { mutableStateOf(false) }
     var name by remember(userProfile) { mutableStateOf(userProfile.name) }
     var birthdayIso by remember(userProfile) { mutableStateOf(userProfile.birthdayIso) }
@@ -98,16 +112,14 @@ fun CosmosScreen(
                         color = LunaraColors.IndigoDeep
                     )
                     Text(
-                        text = "Personal type, zodiac & daily horoscope",
+                        text = "Personal type, horoscope & women's wellness",
                         style = MaterialTheme.typography.bodyMedium,
                         color = LunaraColors.InkSecondary
                     )
                 }
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = null,
-                    tint = LunaraColors.IndigoNight,
-                    modifier = Modifier.size(26.dp)
+                LunaraMascot(
+                    mood = if (currentPhase == CyclePhase.CONFIRMED_PERIOD) MascotMood.PERIOD_CARE else MascotMood.HAPPY,
+                    size = 52.dp
                 )
             }
         }
@@ -122,6 +134,24 @@ fun CosmosScreen(
             } else {
                 DailyHoroscopeCard(cosmicReading = cosmicReading)
             }
+        }
+
+        item {
+            CaringTipsCard(
+                tips = WellnessEngine.prioritizedTips(wellnessFeed, currentPhase).take(3),
+                suggestions = wellnessFeed.suggestions.take(3)
+            )
+        }
+
+        item {
+            WomensHealthNewsCard(
+                articles = wellnessFeed.articles,
+                onOpenArticle = { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                }
+            )
         }
 
         item {
@@ -443,6 +473,145 @@ private fun DailyHoroscopeCard(cosmicReading: CosmicReading) {
                         color = LunaraColors.IndigoDeep,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaringTipsCard(
+    tips: List<WellnessTip>,
+    suggestions: List<String>
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Caring Tips & Suggestions",
+                style = MaterialTheme.typography.titleLarge,
+                color = LunaraColors.InkPrimary
+            )
+            tips.forEach { tip ->
+                Surface(
+                    color = LunaraColors.SurfaceSubtle,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tip.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = LunaraColors.IndigoDeep
+                            )
+                            Text(
+                                text = tip.tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LunaraColors.CareSage
+                            )
+                        }
+                        Text(
+                            text = tip.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LunaraColors.InkSecondary
+                        )
+                    }
+                }
+            }
+            if (suggestions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Gentle suggestions",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LunaraColors.IndigoDeep
+                    )
+                    suggestions.forEach { suggestion ->
+                        Text(
+                            text = "• $suggestion",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LunaraColors.InkSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WomensHealthNewsCard(
+    articles: List<WellnessArticle>,
+    onOpenArticle: (String) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Women's Health & Guides",
+                style = MaterialTheme.typography.titleLarge,
+                color = LunaraColors.InkPrimary
+            )
+            articles.forEach { article ->
+                Surface(
+                    color = LunaraColors.SurfaceSubtle,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenArticle(article.url) }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = article.category,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LunaraColors.IndigoNight
+                            )
+                            Text(
+                                text = article.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LunaraColors.InkMuted
+                            )
+                        }
+                        Text(
+                            text = article.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = LunaraColors.InkPrimary
+                        )
+                        Text(
+                            text = article.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LunaraColors.InkSecondary
+                        )
+                    }
                 }
             }
         }

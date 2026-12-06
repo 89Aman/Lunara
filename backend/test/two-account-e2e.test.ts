@@ -29,7 +29,11 @@ describe('Two-account end-to-end journey (owner + partner)', () => {
       headers: { authorization: `Bearer ${ownerToken}` }
     });
     assert.equal(initialOnboardingRes.statusCode, 200);
-    assert.deepEqual(initialOnboardingRes.json(), { completed: false, usualCycleLength: null });
+    assert.deepEqual(initialOnboardingRes.json(), {
+      completed: false,
+      usualCycleLength: null,
+      irregularMode: false
+    });
 
     const onboardingRes = await ctx.app.inject({
       method: 'PUT',
@@ -42,7 +46,11 @@ describe('Two-account end-to-end journey (owner + partner)', () => {
       }
     });
     assert.equal(onboardingRes.statusCode, 200);
-    assert.deepEqual(onboardingRes.json(), { completed: true, usualCycleLength: 28 });
+    assert.deepEqual(onboardingRes.json(), {
+      completed: true,
+      usualCycleLength: 28,
+      irregularMode: false
+    });
 
     const completedOnboardingRes = await ctx.app.inject({
       method: 'GET',
@@ -50,7 +58,11 @@ describe('Two-account end-to-end journey (owner + partner)', () => {
       headers: { authorization: `Bearer ${ownerToken}` }
     });
     assert.equal(completedOnboardingRes.statusCode, 200);
-    assert.deepEqual(completedOnboardingRes.json(), { completed: true, usualCycleLength: 28 });
+    assert.deepEqual(completedOnboardingRes.json(), {
+      completed: true,
+      usualCycleLength: 28,
+      irregularMode: false
+    });
 
     // Owner forecast: 1 start + usualCycleLength -> immediate estimate, no range.
     const initialForecastRes = await ctx.app.inject({
@@ -258,7 +270,11 @@ describe('Two-account end-to-end journey (owner + partner)', () => {
     });
     assert.equal(bootstrapRes.statusCode, 200);
     const body = bootstrapRes.json();
-    assert.deepEqual(body.onboarding, { completed: true, usualCycleLength: 28 });
+    assert.deepEqual(body.onboarding, {
+      completed: true,
+      usualCycleLength: 28,
+      irregularMode: false
+    });
     assert.equal(body.periods.length, 1);
     assert.equal(body.forecast.predictedStartOn, '2026-04-29');
     assert.deepEqual(body.carePreferences, { hiddenCategories: ['heat'] });

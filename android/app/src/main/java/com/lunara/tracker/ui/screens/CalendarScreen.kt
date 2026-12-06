@@ -1,13 +1,21 @@
 package com.lunara.tracker.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +30,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,6 +62,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +74,13 @@ import androidx.compose.ui.unit.dp
 import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.domain.CyclePhase
 import com.lunara.tracker.model.AppPreferences
+import com.lunara.tracker.model.DailyLogRecord
+import com.lunara.tracker.model.FlowLevel
+import com.lunara.tracker.model.PainLevel
 import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.ui.components.CalendarSkeletonView
 import com.lunara.tracker.ui.theme.LunaraColors
+import com.lunara.tracker.ui.theme.LunaraMotion
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
 import java.time.YearMonth
@@ -80,13 +100,20 @@ fun CalendarScreen(
     onCreatePeriodOnDate: (LocalDate) -> Unit,
     onEditPeriod: (PeriodRecord) -> Unit,
     onDeletePeriod: (PeriodRecord) -> Unit,
+    onOpenDailyCheckIn: (LocalDate) -> Unit = {},
+    onOpenInsights: () -> Unit = {},
     modifier: Modifier = Modifier,
     appPreferences: AppPreferences = AppPreferences(),
+    listState: LazyListState = rememberLazyListState(),
     isLoadingSkeleton: Boolean = false
 ) {
+    val haptic = LocalHapticFeedback.current
+    val swipeThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+    val monthShiftPx = with(LocalDensity.current) { 20.dp.roundToPx() }
+
     Crossfade(
         targetState = isLoadingSkeleton,
-        animationSpec = tween(durationMillis = 260),
+        animationSpec = LunaraMotion.standardTween(LunaraMotion.GentleMs),
         modifier = modifier,
         label = "calendar_skeleton_crossfade"
     ) { showSkeleton ->
@@ -97,12 +124,15 @@ fun CalendarScreen(
             var selectedDate by remember { mutableStateOf(uiState.today) }
 
             val confirmedPeriods = uiState.activePeriods
+            val dailyLogsByDate = uiState.activeDailyLogsByDate
+            val irregularMode = uiState.effectiveIrregularMode
             val effectiveCycleLength = uiState.onboarding.usualCycleLength ?: appPreferences.preferredCycleLength
             val effectiveDuration = appPreferences.periodDurationDays
 
             val periodForDate = remember(confirmedPeriods, selectedDate) {
                 findPeriodContaining(confirmedPeriods, selectedDate)
             }
+            val selectedDayLog = dailyLogsByDate[selectedDate.toString()]
 
             val selectedRawPhase = remember(
                 selectedDate,
@@ -121,13 +151,11 @@ fun CalendarScreen(
             }
             val selectedPhase = maskFertilityIfDisabled(selectedRawPhase, appPreferences.showFertilityPhases)
 
-            val daysInMonth = displayedMonth.lengthOfMonth()
-            val firstDayOffset = displayedMonth.atDay(1).dayOfWeek.value % 7
-            val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
-            val horizontalPad = if (appPreferences.compactMode) 14.dp else 20.dp
-            val verticalGap = if (appPreferences.compactMode) 12.dp else 18.dp
+            val horizontalPad = if (appPreferences.compactMode) 14.dp else LunaraMotion.ScreenHorizontalPadding
+            val verticalGap = if (appPreferences.compactMode) 12.dp else LunaraMotion.SectionSpacing
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .background(LunaraColors.MoonCream),
@@ -158,8 +186,26 @@ fun CalendarScreen(
 
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(displayedMonth) {
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                            onDragEnd = {
+                                if (totalDrag <= -swipeThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    displayedMonth = displayedMonth.plusMonths(1)
+                                } else if (totalDrag >= swipeThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    displayedMonth = displayedMonth.minusMonths(1)
+                                }
+                            }
+                        )
+                    },
+                shape = RoundedCornerShape(LunaraMotion.HeroRadius),
+                border = LunaraMotion.CardBorder,
                 colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
@@ -172,7 +218,12 @@ fun CalendarScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { displayedMonth = displayedMonth.minusMonths(1) }) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                displayedMonth = displayedMonth.minusMonths(1)
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.ChevronLeft,
                                 contentDescription = "Previous month",
@@ -184,7 +235,12 @@ fun CalendarScreen(
                             style = MaterialTheme.typography.titleLarge,
                             color = LunaraColors.InkPrimary
                         )
-                        IconButton(onClick = { displayedMonth = displayedMonth.plusMonths(1) }) {
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                displayedMonth = displayedMonth.plusMonths(1)
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.ChevronRight,
                                 contentDescription = "Next month",
@@ -205,42 +261,76 @@ fun CalendarScreen(
                         }
                     }
 
-                    val weeks = totalCells / 7
-                    for (week in 0 until weeks) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            for (dayOfWeek in 0 until 7) {
-                                val cellIndex = week * 7 + dayOfWeek
-                                val dayNumber = cellIndex - firstDayOffset + 1
-                                if (dayNumber < 1 || dayNumber > daysInMonth) {
-                                    Spacer(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .aspectRatio(1f)
-                                    )
-                                } else {
-                                    val date = displayedMonth.atDay(dayNumber)
-                                    val rawPhase = CycleForecastEngine.phaseForDate(
-                                        date = date,
-                                        periods = confirmedPeriods,
-                                        forecast = uiState.forecast,
-                                        usualCycleLength = effectiveCycleLength,
-                                        periodDurationDays = effectiveDuration
-                                    )
-                                    val phase = maskFertilityIfDisabled(rawPhase, appPreferences.showFertilityPhases)
-                                    val isSelected = date == selectedDate
-                                    val isToday = date == uiState.today
+                    AnimatedContent(
+                        targetState = displayedMonth,
+                        transitionSpec = {
+                            val forward = targetState.isAfter(initialState)
+                            val enterOffset: (Int) -> Int = { if (forward) monthShiftPx else -monthShiftPx }
+                            val exitOffset: (Int) -> Int = { if (forward) -monthShiftPx else monthShiftPx }
+                            (slideInHorizontally(
+                                animationSpec = LunaraMotion.offsetTween(LunaraMotion.StandardMs),
+                                initialOffsetX = enterOffset
+                            ) + fadeIn(animationSpec = LunaraMotion.standardTween(LunaraMotion.StandardMs)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = LunaraMotion.offsetTween(LunaraMotion.QuickMs),
+                                        targetOffsetX = exitOffset
+                                    ) + fadeOut(animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs))
+                                )
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "calendar_month_transition"
+                    ) { month ->
+                        val daysInMonth = month.lengthOfMonth()
+                        val firstDayOffset = month.atDay(1).dayOfWeek.value % 7
+                        val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
+                        val weeks = totalCells / 7
+                        Column(verticalArrangement = Arrangement.spacedBy(if (appPreferences.compactMode) 6.dp else 8.dp)) {
+                            for (week in 0 until weeks) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    for (dayOfWeek in 0 until 7) {
+                                        val cellIndex = week * 7 + dayOfWeek
+                                        val dayNumber = cellIndex - firstDayOffset + 1
+                                        if (dayNumber < 1 || dayNumber > daysInMonth) {
+                                            Spacer(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(1f)
+                                            )
+                                        } else {
+                                            val date = month.atDay(dayNumber)
+                                            val rawPhase = CycleForecastEngine.phaseForDate(
+                                                date = date,
+                                                periods = confirmedPeriods,
+                                                forecast = uiState.forecast,
+                                                usualCycleLength = effectiveCycleLength,
+                                                periodDurationDays = effectiveDuration
+                                            )
+                                            val phase = maskFertilityIfDisabled(rawPhase, appPreferences.showFertilityPhases)
+                                            val isSelected = date == selectedDate
+                                            val isToday = date == uiState.today
+                                            val dayLog = dailyLogsByDate[date.toString()]
 
-                                    CalendarDayCell(
-                                        date = date,
-                                        phase = phase,
-                                        isSelected = isSelected,
-                                        isToday = isToday,
-                                        onClick = { selectedDate = date },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                            CalendarDayCell(
+                                                date = date,
+                                                phase = phase,
+                                                isSelected = isSelected,
+                                                isToday = isToday,
+                                                hasSpotting = dayLog?.flow == FlowLevel.SPOTTING.code,
+                                                hasDailyLog = dayLog != null && dayLog.hasAnyData,
+                                                onClick = {
+                                                    if (selectedDate != date) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        selectedDate = date
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -279,6 +369,14 @@ fun CalendarScreen(
                             fillColor = LunaraColors.LunarGold.copy(alpha = 0.55f),
                             solidBorderColor = LunaraColors.LunarGold
                         )
+                        LegendItem(
+                            label = "Spotting",
+                            fillColor = LunaraColors.PredictedRose
+                        )
+                        LegendItem(
+                            label = "Daily check-in",
+                            fillColor = LunaraColors.IndigoDeep
+                        )
                     }
                 }
             }
@@ -289,11 +387,62 @@ fun CalendarScreen(
                 selectedDate = selectedDate,
                 phase = selectedPhase,
                 periodForDate = periodForDate,
+                dailyLog = selectedDayLog,
+                irregularMode = irregularMode,
                 compactMode = appPreferences.compactMode,
                 onCreatePeriodOnDate = onCreatePeriodOnDate,
                 onEditPeriod = onEditPeriod,
-                onDeletePeriod = onDeletePeriod
+                onDeletePeriod = onDeletePeriod,
+                onOpenDailyCheckIn = onOpenDailyCheckIn
             )
+        }
+
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenInsights),
+                shape = RoundedCornerShape(LunaraMotion.CardRadius),
+                border = LunaraMotion.CardBorder,
+                colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Insights,
+                            contentDescription = null,
+                            tint = LunaraColors.IndigoDeep,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Personal Pattern Insights",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = LunaraColors.InkPrimary
+                            )
+                            Text(
+                                text = "Phase symptom patterns & 1-page Doctor Visit PDF",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LunaraColors.InkSecondary
+                            )
+                        }
+                    }
+                    TextButton(onClick = onOpenInsights) {
+                        Text("Open", color = LunaraColors.IndigoNight)
+                    }
+                }
+            }
         }
     }
         }
@@ -305,12 +454,15 @@ private fun SelectedDayInsightCard(
     selectedDate: LocalDate,
     phase: CyclePhase,
     periodForDate: PeriodRecord?,
+    dailyLog: DailyLogRecord?,
+    irregularMode: Boolean,
     compactMode: Boolean,
     onCreatePeriodOnDate: (LocalDate) -> Unit,
     onEditPeriod: (PeriodRecord) -> Unit,
-    onDeletePeriod: (PeriodRecord) -> Unit
+    onDeletePeriod: (PeriodRecord) -> Unit,
+    onOpenDailyCheckIn: (LocalDate) -> Unit
 ) {
-    val phaseBadge = phaseVisuals(phase)
+    val phaseBadge = phaseVisuals(phase, irregularMode)
 
     Card(
         modifier = Modifier
@@ -349,6 +501,79 @@ private fun SelectedDayInsightCard(
                         )
                     }
                 }
+            }
+
+            if (dailyLog != null && dailyLog.hasAnyData) {
+                Surface(
+                    color = LunaraColors.SurfaceSubtle,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val summaryParts = buildList {
+                            if (dailyLog.flow > 0) add("Flow: ${FlowLevel.fromCode(dailyLog.flow).label}")
+                            if (dailyLog.pain > 0) add("Pain: ${PainLevel.fromCode(dailyLog.pain).label} (${dailyLog.pain}/4)")
+                        }
+                        if (summaryParts.isNotEmpty()) {
+                            Text(
+                                text = summaryParts.joinToString("  •  "),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = LunaraColors.IndigoDeep
+                            )
+                        }
+                        if (dailyLog.moods.isNotEmpty()) {
+                            Text(
+                                text = "Mood: ${dailyLog.moods.joinToString(", ") { it.label }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LunaraColors.InkPrimary
+                            )
+                        }
+                        if (dailyLog.symptoms.isNotEmpty()) {
+                            Text(
+                                text = "Symptoms: ${dailyLog.symptoms.joinToString(", ") { it.label }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LunaraColors.InkPrimary
+                            )
+                        }
+                        if (dailyLog.customTags.isNotEmpty()) {
+                            Text(
+                                text = "Tags: ${dailyLog.customTags.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LunaraColors.InkSecondary
+                            )
+                        }
+                        if (!dailyLog.note.isNullOrBlank()) {
+                            Text(
+                                text = "Private note saved",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LunaraColors.InkMuted
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { onOpenDailyCheckIn(selectedDate) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, LunaraColors.IndigoNight)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.EditNote,
+                    contentDescription = null,
+                    tint = LunaraColors.IndigoNight,
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(18.dp)
+                )
+                Text(
+                    text = if (dailyLog != null && dailyLog.hasAnyData) "Edit Daily Check-in" else "Daily Check-in",
+                    color = LunaraColors.IndigoNight
+                )
             }
 
             if (periodForDate != null) {
@@ -407,6 +632,8 @@ private fun CalendarDayCell(
     phase: CyclePhase,
     isSelected: Boolean,
     isToday: Boolean,
+    hasSpotting: Boolean = false,
+    hasDailyLog: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -493,6 +720,31 @@ private fun CalendarDayCell(
             ),
             color = textColor
         )
+        if (hasSpotting || hasDailyLog) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (hasSpotting) {
+                    Box(
+                        modifier = Modifier
+                            .size(4.5.dp)
+                            .clip(CircleShape)
+                            .background(if (phase == CyclePhase.CONFIRMED_PERIOD) Color.White else LunaraColors.PredictedRose)
+                    )
+                }
+                if (hasDailyLog && !hasSpotting) {
+                    Box(
+                        modifier = Modifier
+                            .size(4.5.dp)
+                            .clip(CircleShape)
+                            .background(if (phase == CyclePhase.CONFIRMED_PERIOD) Color.White else LunaraColors.IndigoDeep)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -544,7 +796,7 @@ private data class PhaseVisualMeta(
     val pillText: Color
 )
 
-private fun phaseVisuals(phase: CyclePhase): PhaseVisualMeta {
+private fun phaseVisuals(phase: CyclePhase, irregularMode: Boolean = false): PhaseVisualMeta {
     return when (phase) {
         CyclePhase.CONFIRMED_PERIOD -> PhaseVisualMeta(
             title = "Confirmed Period",
@@ -554,8 +806,12 @@ private fun phaseVisuals(phase: CyclePhase): PhaseVisualMeta {
             pillText = LunaraColors.PeriodRose
         )
         CyclePhase.PREDICTED_PERIOD -> PhaseVisualMeta(
-            title = "Predicted Period",
-            description = "Estimated menstrual window based on your cycle history (planning estimate only).",
+            title = if (irregularMode) "Optional Estimate" else "Predicted Period",
+            description = if (irregularMode) {
+                "Optional rhythm estimate — Irregular / PCOS mode is active, so countdown reminders are paused."
+            } else {
+                "Estimated menstrual window based on your cycle history (planning estimate only)."
+            },
             pillBg = LunaraColors.PredictedRoseTint,
             pillBorder = LunaraColors.PredictedRose,
             pillText = LunaraColors.PeriodRose

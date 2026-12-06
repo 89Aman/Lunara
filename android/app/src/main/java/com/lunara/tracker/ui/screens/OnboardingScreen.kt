@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lunara.tracker.model.UserProfile
 import com.lunara.tracker.ui.components.LunaraBrandHeader
+import com.lunara.tracker.ui.components.LunaraMascot
+import com.lunara.tracker.ui.components.MascotMood
 import com.lunara.tracker.ui.theme.LunaraColors
 import java.time.LocalDate
 
@@ -102,8 +104,18 @@ fun OnboardingScreen(
             .padding(horizontal = 24.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            LunaraBrandHeader()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LunaraMascot(mood = MascotMood.CALM, size = 44.dp)
+                LunaraBrandHeader()
+            }
             TextButton(onClick = onSignOut, enabled = !submitting) {
                 Text("Sign out", color = LunaraColors.InkSecondary)
             }

@@ -10,9 +10,22 @@ export interface StoredExportObject {
   content: string;
 }
 
+export interface StoredFeedbackUpload {
+  reportPath: string;
+  screenshotPath: string | null;
+}
+
 export interface StorageClient {
   readonly bucket: string;
+  readonly feedbackBucket: string;
   uploadOwnerExport(ownerId: string, payloadJson: string, now?: Date): Promise<string>;
+  uploadFeedback(
+    userId: string,
+    feedbackId: string,
+    reportJson: string,
+    screenshot?: { bytes: Uint8Array; mimeType: 'image/jpeg' | 'image/png' },
+    now?: Date
+  ): Promise<StoredFeedbackUpload>;
   deleteOwnerExports(ownerId: string): Promise<number>;
   deleteExpiredExports(cutoff: Date): Promise<number>;
 }
@@ -37,13 +50,20 @@ interface SupabaseListItem {
 
 export class SupabaseStorageClient implements StorageClient {
   public readonly bucket: string;
+  public readonly feedbackBucket: string;
   private readonly baseUrl: string;
   private readonly serviceRoleKey: string;
 
-  constructor(options: { supabaseUrl: string; serviceRoleKey: string; bucket: string }) {
+  constructor(options: {
+    supabaseUrl: string;
+    serviceRoleKey: string;
+    bucket: string;
+    feedbackBucket?: string;
+  }) {
     this.baseUrl = options.supabaseUrl.replace(/\/+$/, '');
     this.serviceRoleKey = options.serviceRoleKey;
     this.bucket = options.bucket;
+    this.feedbackBucket = options.feedbackBucket ?? 'feedback';
   }
 
   private headers(contentType?: string): Record<string, string> {
@@ -74,6 +94,53 @@ export class SupabaseStorageClient implements StorageClient {
       throw new Error(`Storage upload failed with status ${response.status}`);
     }
     return objectPath;
+  }
+
+  async uploadFeedback(
+    userId: string,
+    feedbackId: string,
+    reportJson: string,
+    screenshot?: { bytes: Uint8Array; mimeType: 'image/jpeg' | 'image/png' }
+  ): Promise<StoredFeedbackUpload> {
+    if (!SAFE_OWNER_PREFIX.test(userId) || !SAFE_OWNER_PREFIX.test(feedbackId)) {
+      throw new Error('Feedback userId and feedbackId must be valid UUIDs');
+    }
+
+    const reportPath = `${userId}/${feedbackId}/report.json`;
+    const reportUrl = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.feedbackBucket)}/${reportPath}`;
+    const reportRes = await fetch(reportUrl, {
+      method: 'POST',
+      headers: {
+        ...this.headers('application/json'),
+        'x-upsert': 'false',
+        'cache-control': 'no-store'
+      },
+      body: reportJson
+    });
+    if (!reportRes.ok) {
+      throw new Error(`Feedback report upload failed with status ${reportRes.status}`);
+    }
+
+    let screenshotPath: string | null = null;
+    if (screenshot && screenshot.bytes.byteLength > 0) {
+      const ext = screenshot.mimeType === 'image/png' ? 'png' : 'jpg';
+      screenshotPath = `${userId}/${feedbackId}/screenshot.${ext}`;
+      const shotUrl = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.feedbackBucket)}/${screenshotPath}`;
+      const shotRes = await fetch(shotUrl, {
+        method: 'POST',
+        headers: {
+          ...this.headers(screenshot.mimeType),
+          'x-upsert': 'false',
+          'cache-control': 'no-store'
+        },
+        body: Buffer.from(screenshot.bytes)
+      });
+      if (!shotRes.ok) {
+        throw new Error(`Feedback screenshot upload failed with status ${shotRes.status}`);
+      }
+    }
+
+    return { reportPath, screenshotPath };
   }
 
   private async listPrefix(prefix: string): Promise<SupabaseListItem[]> {
@@ -172,11 +239,14 @@ export class SupabaseStorageClient implements StorageClient {
 
 export class InMemoryStorageClient implements StorageClient {
   public readonly bucket: string;
+  public readonly feedbackBucket: string;
   public readonly objects = new Map<string, StoredExportObject>();
+  public readonly feedbackObjects = new Map<string, { content: string | Uint8Array; mimeType: string; createdAt: Date }>();
   public failNextDeleteForOwner: Set<string> = new Set();
 
-  constructor(bucket = 'tracker-exports') {
+  constructor(bucket = 'tracker-exports', feedbackBucket = 'feedback') {
     this.bucket = bucket;
+    this.feedbackBucket = feedbackBucket;
   }
 
   async uploadOwnerExport(ownerId: string, payloadJson: string, now: Date = new Date()): Promise<string> {
@@ -187,6 +257,35 @@ export class InMemoryStorageClient implements StorageClient {
       content: payloadJson
     });
     return objectPath;
+  }
+
+  async uploadFeedback(
+    userId: string,
+    feedbackId: string,
+    reportJson: string,
+    screenshot?: { bytes: Uint8Array; mimeType: 'image/jpeg' | 'image/png' },
+    now: Date = new Date()
+  ): Promise<StoredFeedbackUpload> {
+    if (!SAFE_OWNER_PREFIX.test(userId) || !SAFE_OWNER_PREFIX.test(feedbackId)) {
+      throw new Error('Feedback userId and feedbackId must be valid UUIDs');
+    }
+    const reportPath = `${userId}/${feedbackId}/report.json`;
+    this.feedbackObjects.set(reportPath, {
+      content: reportJson,
+      mimeType: 'application/json',
+      createdAt: now
+    });
+    let screenshotPath: string | null = null;
+    if (screenshot && screenshot.bytes.byteLength > 0) {
+      const ext = screenshot.mimeType === 'image/png' ? 'png' : 'jpg';
+      screenshotPath = `${userId}/${feedbackId}/screenshot.${ext}`;
+      this.feedbackObjects.set(screenshotPath, {
+        content: screenshot.bytes,
+        mimeType: screenshot.mimeType,
+        createdAt: now
+      });
+    }
+    return { reportPath, screenshotPath };
   }
 
   async deleteOwnerExports(ownerId: string): Promise<number> {

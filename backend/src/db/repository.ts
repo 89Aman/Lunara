@@ -1,12 +1,18 @@
 import type { LocalDate } from '../domain/date.js';
 import type {
   CarePreferences,
+  DailyLogRecord,
+  DailyLogUpsertInput,
+  DailyLogUpsertResult,
   DeletionRecord,
   OnboardingState,
   OwnerBootstrapData,
+  OwnerBootstrapOptions,
   PeriodRecord,
   PeriodUpsertInput,
   PeriodUpsertResult,
+  ProfileSettingsUpdateInput,
+  ProfileSettingsUpdateResult,
   SharedCareResult,
   SharedViewResult,
   ShareRecord
@@ -47,6 +53,7 @@ export type SharedCareReadResult =
 
 export interface OwnerExportSnapshot {
   periods: PeriodRecord[];
+  dailyLogs: DailyLogRecord[];
   usualCycleLength: number | null;
 }
 
@@ -58,10 +65,25 @@ export type OwnerBootstrapResult =
   | { status: 'ok'; data: OwnerBootstrapData }
   | { status: 'deletion_pending' };
 
+export type OwnerSyncVersionResult =
+  | { status: 'ok'; syncVersion: number }
+  | { status: 'deletion_pending' };
+
 export interface TrackerRepository {
   isDeletionPending(ownerId: string): Promise<boolean>;
 
-  getOwnerBootstrap(ownerId: string): Promise<OwnerBootstrapResult>;
+  getOwnerSyncVersion(ownerId: string): Promise<OwnerSyncVersionResult>;
+
+  getOwnerBootstrap(ownerId: string, options?: OwnerBootstrapOptions): Promise<OwnerBootstrapResult>;
+
+  updateProfileSettings(input: ProfileSettingsUpdateInput): Promise<ProfileSettingsUpdateResult>;
+
+  listOwnerDailyLogs(
+    ownerId: string,
+    range: { from: LocalDate; to: LocalDate }
+  ): Promise<{ status: 'ok'; dailyLogs: DailyLogRecord[] } | { status: 'deletion_pending' }>;
+
+  upsertDailyLog(input: DailyLogUpsertInput): Promise<DailyLogUpsertResult>;
 
   getOnboarding(
     ownerId: string

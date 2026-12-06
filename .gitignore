@@ -22,6 +22,7 @@ local.properties
 .claude/
 .agents/
 .vscode/
+.idea/
 releases/
 
 # Local docs and setup files (kept locally, not in repo)
@@ -34,3 +35,4 @@ backend/deploy/
 backend/sql/
 backend/scripts/
 backend/.env.example
+mascot-preview/

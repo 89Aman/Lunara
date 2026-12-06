@@ -40,7 +40,53 @@ export interface ShareRecord {
 export interface OnboardingState {
   completed: boolean;
   usualCycleLength: number | null;
+  irregularMode: boolean;
 }
+
+export interface DailyLogRecord {
+  logDate: LocalDate;
+  flow: number;
+  pain: number;
+  moodMask: number;
+  symptomMask: number;
+  customTags: string[];
+  note: string | null;
+  revision: number;
+  deleted: boolean;
+  updatedAt: string;
+}
+
+export interface DailyLogUpsertInput {
+  ownerId: string;
+  logDate: LocalDate;
+  flow: number;
+  pain: number;
+  moodMask: number;
+  symptomMask: number;
+  customTags: string[];
+  note: string | null;
+  expectedRevision: number;
+  deleted: boolean;
+  now: Date;
+}
+
+export type DailyLogUpsertResult =
+  | { status: 'created'; dailyLog: DailyLogRecord; syncVersion: number }
+  | { status: 'updated'; dailyLog: DailyLogRecord; syncVersion: number }
+  | { status: 'conflict'; current: DailyLogRecord | null }
+  | { status: 'deletion_pending' };
+
+export interface ProfileSettingsUpdateInput {
+  ownerId: string;
+  irregularMode?: boolean | undefined;
+  usualCycleLength?: number | null | undefined;
+  timeZone?: string | undefined;
+  now: Date;
+}
+
+export type ProfileSettingsUpdateResult =
+  | { status: 'ok'; onboarding: OnboardingState; syncVersion: number }
+  | { status: 'deletion_pending' };
 
 export interface CareProduct {
   id: string;
@@ -76,9 +122,15 @@ export interface ExportResult {
   expiresAt: string;
 }
 
+export interface OwnerBootstrapOptions {
+  dailyLogsSince?: LocalDate | undefined;
+}
+
 export interface OwnerBootstrapData {
+  syncVersion: number;
   onboarding: OnboardingState;
   periods: PeriodRecord[];
+  dailyLogs: DailyLogRecord[];
   forecast: OwnerForecast;
   carePreferences: CarePreferences;
   shares: ShareRecord[];

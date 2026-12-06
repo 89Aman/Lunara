@@ -11,6 +11,12 @@ export const REDACT_PATHS = [
   'req.body.startDate',
   'req.body.supportRequest',
   'req.body.email',
+  'req.body.note',
+  'req.body.customTags',
+  'req.body.moodMask',
+  'req.body.symptomMask',
+  'req.body.flow',
+  'req.body.pain',
   'res.body.inviteToken',
   'res.body.supportRequest',
   '*.authorization',
@@ -20,7 +26,12 @@ export const REDACT_PATHS = [
   '*.endsOn',
   '*.startDate',
   '*.supportRequest',
-  '*.email'
+  '*.email',
+  '*.note',
+  '*.customTags',
+  '*.moodMask',
+  '*.symptomMask',
+  '*.logDate'
 ];
 
 export function createLoggerOptions(
@@ -34,9 +45,10 @@ export function createLoggerOptions(
     },
     serializers: {
       req(request) {
+        const pathOnly = request.url.split('?')[0] ?? request.url;
         return {
           method: request.method,
-          url: request.url.split('?')[0] ?? request.url
+          url: pathOnly.replace(/\/v1\/daily-logs\/\d{4}-\d{2}-\d{2}/, '/v1/daily-logs/:date')
         };
       },
       res(reply) {

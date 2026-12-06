@@ -41,6 +41,7 @@ const envSchema = z.object({
   FRESH_AUTH_MAX_AGE_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
   SHARE_INVITE_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   EXPORT_BUCKET: z.string().min(1).default('tracker-exports'),
+  FEEDBACK_BUCKET: z.string().min(1).default('feedback'),
   EXPORT_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
 
   RATE_LIMIT_SHARE_CREATE_MAX: z.coerce.number().int().min(1).default(10),
@@ -78,6 +79,7 @@ export interface AppConfig {
   freshAuthMaxAgeSeconds: number;
   shareInviteTtlHours: number;
   exportBucket: string;
+  feedbackBucket: string;
   exportTtlHours: number;
   rateLimitShareCreateMax: number;
   rateLimitShareCreateWindowMs: number;
@@ -118,6 +120,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     freshAuthMaxAgeSeconds: parsed.FRESH_AUTH_MAX_AGE_SECONDS,
     shareInviteTtlHours: parsed.SHARE_INVITE_TTL_HOURS,
     exportBucket: parsed.EXPORT_BUCKET,
+    feedbackBucket: parsed.FEEDBACK_BUCKET,
     exportTtlHours: parsed.EXPORT_TTL_HOURS,
     rateLimitShareCreateMax: parsed.RATE_LIMIT_SHARE_CREATE_MAX,
     rateLimitShareCreateWindowMs: parsed.RATE_LIMIT_SHARE_CREATE_WINDOW_MS,

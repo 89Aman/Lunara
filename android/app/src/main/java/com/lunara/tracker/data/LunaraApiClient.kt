@@ -1,7 +1,9 @@
 package com.lunara.tracker.data
 
 import com.lunara.tracker.model.CarePreferences
+import com.lunara.tracker.model.DailyLogRecord
 import com.lunara.tracker.model.ExportInfo
+import com.lunara.tracker.model.FeedbackReceipt
 import com.lunara.tracker.model.OnboardingState
 import com.lunara.tracker.model.OwnerBootstrap
 import com.lunara.tracker.model.OwnerForecast
@@ -9,6 +11,8 @@ import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.model.ShareRecord
 import com.lunara.tracker.model.SharedCare
 import com.lunara.tracker.model.SharedView
+import com.lunara.tracker.model.WellnessFeed
+import java.util.Base64
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -26,10 +30,12 @@ import javax.net.ssl.SSLException
 
 sealed class ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>()
+    data object NotModified : ApiResult<Nothing>()
     data class Unauthorized(val code: String, val message: String) : ApiResult<Nothing>()
     data class DeletionPending(val message: String) : ApiResult<Nothing>()
     data class NotFound(val code: String, val message: String) : ApiResult<Nothing>()
     data class RevisionConflict(val current: PeriodRecord?, val message: String) : ApiResult<Nothing>()
+    data class DailyLogRevisionConflict(val current: DailyLogRecord?, val message: String) : ApiResult<Nothing>()
     data class Conflict(val code: String, val message: String) : ApiResult<Nothing>()
     data class RateLimited(val message: String) : ApiResult<Nothing>()
     data class Error(val statusCode: Int, val code: String, val message: String) : ApiResult<Nothing>()
@@ -44,6 +50,31 @@ private data class PeriodResponseDto(val period: PeriodRecord)
 
 @Serializable
 private data class ConflictPeriodResponseDto(val current: PeriodRecord? = null)
+
+@Serializable
+private data class ConflictDailyLogResponseDto(val current: DailyLogRecord? = null)
+
+@Serializable
+private data class DailyLogUpsertResponseDto(
+    val dailyLog: DailyLogRecord,
+    val syncVersion: Long = 0L
+)
+
+@Serializable
+private data class ProfileSettingsResponseDto(
+    val onboarding: OnboardingState,
+    val syncVersion: Long = 0L
+)
+
+data class DailyLogUpsertResult(
+    val dailyLog: DailyLogRecord,
+    val syncVersion: Long
+)
+
+data class ProfileSettingsResult(
+    val onboarding: OnboardingState,
+    val syncVersion: Long
+)
 
 @Serializable
 private data class ForecastResponseDto(val forecast: OwnerForecast)
@@ -65,6 +96,12 @@ private data class ExportResponseDto(val export: ExportInfo)
 
 @Serializable
 private data class AccountDeleteResponseDto(val status: String)
+
+@Serializable
+private data class WellnessResponseDto(val wellness: WellnessFeed)
+
+@Serializable
+private data class FeedbackResponseDto(val feedback: FeedbackReceipt)
 
 data class CreatedShare(
     val share: ShareRecord,
@@ -94,10 +131,64 @@ class LunaraApiClient(
         "Content-Type" to "application/json; charset=utf-8"
     )
 
-    suspend fun getBootstrap(accessToken: String): ApiResult<OwnerBootstrap> =
-        executeJson("GET", "/v1/bootstrap", accessToken, null) { body ->
+    suspend fun getBootstrap(
+        accessToken: String,
+        ifNoneMatchSyncVersion: Long? = null
+    ): ApiResult<OwnerBootstrap> {
+        val extraHeaders = if (ifNoneMatchSyncVersion != null && ifNoneMatchSyncVersion > 0L) {
+            mapOf("If-None-Match" to """W/"v$ifNoneMatchSyncVersion"""")
+        } else {
+            emptyMap()
+        }
+        return executeJson("GET", "/v1/bootstrap", accessToken, null, extraHeaders) { body ->
             json.decodeFromString<OwnerBootstrap>(body)
         }
+    }
+
+    suspend fun upsertDailyLog(
+        accessToken: String,
+        logDate: String,
+        flow: Int,
+        pain: Int,
+        moodMask: Int,
+        symptomMask: Int,
+        customTags: List<String>,
+        note: String?,
+        expectedRevision: Int,
+        deleted: Boolean = false
+    ): ApiResult<DailyLogUpsertResult> {
+        val body = buildJsonObject {
+            put("flow", flow)
+            put("pain", pain)
+            put("moodMask", moodMask)
+            put("symptomMask", symptomMask)
+            put("customTags", buildJsonArray { customTags.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+            if (note != null) put("note", note) else put("note", JsonNull)
+            put("expectedRevision", expectedRevision)
+            put("deleted", deleted)
+        }.toString()
+        return executeJson("PUT", "/v1/daily-logs/$logDate", accessToken, body, parseDailyLogConflict = true) { resp ->
+            val dto = json.decodeFromString<DailyLogUpsertResponseDto>(resp)
+            DailyLogUpsertResult(dailyLog = dto.dailyLog, syncVersion = dto.syncVersion)
+        }
+    }
+
+    suspend fun updateProfileSettings(
+        accessToken: String,
+        irregularMode: Boolean,
+        usualCycleLength: Int?,
+        timeZone: String
+    ): ApiResult<ProfileSettingsResult> {
+        val body = buildJsonObject {
+            put("irregularMode", irregularMode)
+            if (usualCycleLength != null) put("usualCycleLength", usualCycleLength) else put("usualCycleLength", JsonNull)
+            put("timeZone", timeZone)
+        }.toString()
+        return executeJson("PATCH", "/v1/profile/settings", accessToken, body) { resp ->
+            val dto = json.decodeFromString<ProfileSettingsResponseDto>(resp)
+            ProfileSettingsResult(onboarding = dto.onboarding, syncVersion = dto.syncVersion)
+        }
+    }
 
     suspend fun getOnboarding(accessToken: String): ApiResult<OnboardingState> =
         executeJson("GET", "/v1/onboarding", accessToken, null) { body ->
@@ -240,11 +331,43 @@ class LunaraApiClient(
             if (dto.status == "deleted") AccountDeleteStatus.DELETED else AccountDeleteStatus.DELETION_PENDING
         }
 
+    suspend fun getWellness(accessToken: String): ApiResult<WellnessFeed> =
+        executeJson("GET", "/v1/wellness", accessToken, null) { resp ->
+            json.decodeFromString<WellnessResponseDto>(resp).wellness
+        }
+
+    suspend fun submitFeedback(
+        accessToken: String,
+        category: String,
+        message: String,
+        screenName: String?,
+        appVersion: String?,
+        deviceInfo: String?,
+        screenshotJpegBytes: ByteArray?
+    ): ApiResult<FeedbackReceipt> {
+        val payload = buildJsonObject {
+            put("category", category)
+            put("message", message)
+            screenName?.let { put("screenName", it) }
+            appVersion?.let { put("appVersion", it) }
+            deviceInfo?.let { put("deviceInfo", it) }
+            if (screenshotJpegBytes != null && screenshotJpegBytes.isNotEmpty()) {
+                put("screenshotBase64", Base64.getEncoder().encodeToString(screenshotJpegBytes))
+                put("screenshotMimeType", "image/jpeg")
+            }
+        }.toString()
+        return executeJson("POST", "/v1/feedback", accessToken, payload) { resp ->
+            json.decodeFromString<FeedbackResponseDto>(resp).feedback
+        }
+    }
+
     private suspend fun <T> executeJson(
         method: String,
         path: String,
         accessToken: String,
         body: String?,
+        extraHeaders: Map<String, String> = emptyMap(),
+        parseDailyLogConflict: Boolean = false,
         parser: (String) -> T
     ): ApiResult<T> {
         val response = runCatching {
@@ -252,12 +375,16 @@ class LunaraApiClient(
                 HttpRequest(
                     method = method,
                     url = "$baseUrl$path",
-                    headers = headers(accessToken),
+                    headers = headers(accessToken) + extraHeaders,
                     body = body
                 )
             )
         }.getOrElse { err ->
             return ApiResult.NetworkError(formatNetworkError(err, method, path))
+        }
+
+        if (response.statusCode == 304) {
+            return ApiResult.NotModified
         }
 
         if (response.statusCode in 200..299) {
@@ -276,10 +403,17 @@ class LunaraApiClient(
             }
             404 -> ApiResult.NotFound(code, message)
             409 -> if (code == "REVISION_CONFLICT") {
-                val current = runCatching {
-                    json.decodeFromString<ConflictPeriodResponseDto>(response.body).current
-                }.getOrNull()
-                ApiResult.RevisionConflict(current, message)
+                if (parseDailyLogConflict) {
+                    val currentLog = runCatching {
+                        json.decodeFromString<ConflictDailyLogResponseDto>(response.body).current
+                    }.getOrNull()
+                    ApiResult.DailyLogRevisionConflict(currentLog, message)
+                } else {
+                    val current = runCatching {
+                        json.decodeFromString<ConflictPeriodResponseDto>(response.body).current
+                    }.getOrNull()
+                    ApiResult.RevisionConflict(current, message)
+                }
             } else {
                 ApiResult.Conflict(code, message)
             }

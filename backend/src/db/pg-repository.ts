@@ -6,17 +6,24 @@ import type { LocalDate } from '../domain/date.js';
 import type {
   CarePreferences,
   CareProduct,
+  DailyLogRecord,
+  DailyLogUpsertInput,
+  DailyLogUpsertResult,
   DeletionRecord,
   OnboardingState,
+  OwnerBootstrapOptions,
   PeriodRecord,
   PeriodUpsertInput,
   PeriodUpsertResult,
+  ProfileSettingsUpdateInput,
+  ProfileSettingsUpdateResult,
   ShareRecord
 } from '../domain/types.js';
 import type {
   OnboardingCompleteResult,
   OwnerBootstrapResult,
   OwnerExportSnapshot,
+  OwnerSyncVersionResult,
   SharedCareReadResult,
   SharedReadResult,
   ShareCreateResult,
@@ -50,7 +57,61 @@ interface ProfileRow {
   owner_id: string;
   onboarding_completed_at: Date | string | null;
   usual_cycle_length: number | null;
+  irregular_mode: boolean;
+  sync_version: string | number;
   time_zone: string;
+}
+
+interface DailyLogRow {
+  log_date: string;
+  flow: number;
+  pain: number;
+  mood_mask: number;
+  symptom_mask: number;
+  custom_tags: string[];
+  note: string | null;
+  revision: number | string;
+  deleted: boolean;
+  updated_at: Date | string;
+}
+
+interface BootstrapRow {
+  deletion_pending: boolean;
+  sync_version: string | number;
+  onboarding_completed: boolean;
+  usual_cycle_length: number | null;
+  irregular_mode: boolean;
+  periods: Array<{
+    id: string;
+    ownerId: string;
+    startsOn: string;
+    endsOn: string | null;
+    revision: number | string;
+    deleted: boolean;
+  }>;
+  daily_logs: Array<{
+    logDate: string;
+    flow: number;
+    pain: number;
+    moodMask: number;
+    symptomMask: number;
+    customTags: string[];
+    note: string | null;
+    revision: number | string;
+    deleted: boolean;
+    updatedAt: Date | string;
+  }>;
+  hidden_categories: string[];
+  shares: Array<{
+    id: string;
+    ownerId: string;
+    partnerId: string | null;
+    expiresAt: Date | string;
+    showWindow: boolean;
+    showCare: boolean;
+    supportRequest: string | null;
+    revokedAt: Date | string | null;
+  }>;
 }
 
 interface CareProductRow {
@@ -104,6 +165,21 @@ function mapCareProductRow(row: CareProductRow): CareProduct {
   };
 }
 
+function mapDailyLogRow(row: DailyLogRow): DailyLogRecord {
+  return {
+    logDate: row.log_date,
+    flow: Number(row.flow),
+    pain: Number(row.pain),
+    moodMask: Number(row.mood_mask),
+    symptomMask: Number(row.symptom_mask),
+    customTags: Array.isArray(row.custom_tags) ? row.custom_tags : [],
+    note: row.note,
+    revision: Number(row.revision),
+    deleted: row.deleted,
+    updatedAt: toIsoString(row.updated_at)
+  };
+}
+
 function isPgErrorWithCode(error: unknown, code: string): boolean {
   return (
     typeof error === 'object' &&
@@ -143,6 +219,23 @@ export class PgTrackerRepository implements TrackerRepository {
     return res.rows[0]?.exists ?? false;
   }
 
+  private async bumpSyncVersionClient(
+    client: pg.PoolClient,
+    ownerId: string,
+    now?: Date
+  ): Promise<number> {
+    const res = await client.query<{ sync_version: string | number }>(
+      `INSERT INTO tracker.profiles (owner_id, sync_version, updated_at)
+       VALUES ($1, 2, COALESCE($2, now()))
+       ON CONFLICT (owner_id) DO UPDATE
+       SET sync_version = tracker.profiles.sync_version + 1,
+           updated_at = COALESCE($2, now())
+       RETURNING sync_version`,
+      [ownerId, now ?? null]
+    );
+    return Number(res.rows[0]!.sync_version);
+  }
+
   async isDeletionPending(ownerId: string): Promise<boolean> {
     const res = await this.pool.query<{ exists: boolean }>(
       'SELECT EXISTS (SELECT 1 FROM tracker.deletions WHERE owner_id = $1) AS exists',
@@ -151,78 +244,351 @@ export class PgTrackerRepository implements TrackerRepository {
     return res.rows[0]?.exists ?? false;
   }
 
-  async getOwnerBootstrap(ownerId: string): Promise<OwnerBootstrapResult> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN READ ONLY');
+  async getOwnerSyncVersion(ownerId: string): Promise<OwnerSyncVersionResult> {
+    const res = await this.pool.query<{
+      deletion_pending: boolean;
+      sync_version: string | number;
+    }>(
+      `SELECT
+         EXISTS (SELECT 1 FROM tracker.deletions WHERE owner_id = $1) AS deletion_pending,
+         COALESCE((SELECT sync_version FROM tracker.profiles WHERE owner_id = $1), 1) AS sync_version`,
+      [ownerId]
+    );
+    const row = res.rows[0];
+    if (row?.deletion_pending) {
+      return { status: 'deletion_pending' };
+    }
+    return {
+      status: 'ok',
+      syncVersion: Number(row?.sync_version ?? 1)
+    };
+  }
 
-      if (await this.isDeletionPendingClient(client, ownerId)) {
-        await client.query('COMMIT');
+  async getOwnerBootstrap(
+    ownerId: string,
+    options?: OwnerBootstrapOptions
+  ): Promise<OwnerBootstrapResult> {
+    const res = await this.pool.query<BootstrapRow>(
+      `WITH del AS (
+         SELECT EXISTS (SELECT 1 FROM tracker.deletions WHERE owner_id = $1) AS pending
+       ),
+       prof AS (
+         SELECT onboarding_completed_at, usual_cycle_length, irregular_mode, sync_version
+         FROM tracker.profiles
+         WHERE owner_id = $1
+       ),
+       per AS (
+         SELECT COALESCE(
+           json_agg(
+             json_build_object(
+               'id', p.id,
+               'ownerId', p.owner_id,
+               'startsOn', p.starts_on::text,
+               'endsOn', p.ends_on::text,
+               'revision', p.revision,
+               'deleted', p.deleted
+             )
+             ORDER BY p.starts_on DESC, p.id ASC
+           ),
+           '[]'::json
+         ) AS items
+         FROM tracker.periods p
+         WHERE p.owner_id = $1
+       ),
+       logs AS (
+         SELECT COALESCE(
+           json_agg(
+             json_build_object(
+               'logDate', d.log_date::text,
+               'flow', d.flow,
+               'pain', d.pain,
+               'moodMask', d.mood_mask,
+               'symptomMask', d.symptom_mask,
+               'customTags', d.custom_tags,
+               'note', d.note,
+               'revision', d.revision,
+               'deleted', d.deleted,
+               'updatedAt', d.updated_at
+             )
+             ORDER BY d.log_date DESC
+           ),
+           '[]'::json
+         ) AS items
+         FROM tracker.daily_logs d
+         WHERE d.owner_id = $1
+           AND d.log_date >= COALESCE($2::date, current_date - 180)
+       ),
+       pref AS (
+         SELECT hidden_categories
+         FROM tracker.care_preferences
+         WHERE owner_id = $1
+       ),
+       sh AS (
+         SELECT COALESCE(
+           json_agg(
+             json_build_object(
+               'id', s.id,
+               'ownerId', s.owner_id,
+               'partnerId', s.partner_id,
+               'expiresAt', s.expires_at,
+               'showWindow', s.show_window,
+               'showCare', s.show_care,
+               'supportRequest', s.support_request,
+               'revokedAt', s.revoked_at
+             )
+             ORDER BY s.expires_at ASC, s.id ASC
+           ),
+           '[]'::json
+         ) AS items
+         FROM tracker.shares s
+         WHERE s.owner_id = $1 AND s.revoked_at IS NULL
+       )
+       SELECT
+         del.pending AS deletion_pending,
+         COALESCE((SELECT sync_version FROM prof), 1) AS sync_version,
+         (SELECT onboarding_completed_at FROM prof) IS NOT NULL AS onboarding_completed,
+         (SELECT usual_cycle_length FROM prof) AS usual_cycle_length,
+         COALESCE((SELECT irregular_mode FROM prof), false) AS irregular_mode,
+         per.items AS periods,
+         logs.items AS daily_logs,
+         COALESCE((SELECT hidden_categories FROM pref), '{}'::text[]) AS hidden_categories,
+         sh.items AS shares
+       FROM del, per, logs, sh`,
+      [ownerId, options?.dailyLogsSince ?? null]
+    );
+
+    const row = res.rows[0]!;
+    if (row.deletion_pending) {
+      return { status: 'deletion_pending' };
+    }
+
+    const onboarding: OnboardingState = {
+      completed: row.onboarding_completed,
+      usualCycleLength: row.usual_cycle_length,
+      irregularMode: row.irregular_mode
+    };
+    const periods: PeriodRecord[] = (row.periods ?? []).map((p) => ({
+      id: p.id,
+      ownerId: p.ownerId,
+      startsOn: p.startsOn,
+      endsOn: p.endsOn,
+      revision: Number(p.revision),
+      deleted: p.deleted
+    }));
+    const dailyLogs: DailyLogRecord[] = (row.daily_logs ?? []).map((d) => ({
+      logDate: d.logDate,
+      flow: Number(d.flow),
+      pain: Number(d.pain),
+      moodMask: Number(d.moodMask),
+      symptomMask: Number(d.symptomMask),
+      customTags: Array.isArray(d.customTags) ? d.customTags : [],
+      note: d.note,
+      revision: Number(d.revision),
+      deleted: d.deleted,
+      updatedAt: toIsoString(d.updatedAt)
+    }));
+    const starts = periods
+      .filter((p) => !p.deleted)
+      .slice(0, FORECAST_MAX_STARTS)
+      .map((p) => p.startsOn);
+    const forecast = computeForecast(starts, onboarding.usualCycleLength);
+    const carePreferences: CarePreferences = {
+      hiddenCategories: row.hidden_categories ?? []
+    };
+    const shares: ShareRecord[] = (row.shares ?? []).map((s) => ({
+      id: s.id,
+      ownerId: s.ownerId,
+      partnerId: s.partnerId,
+      expiresAt: toIsoString(s.expiresAt),
+      showWindow: s.showWindow,
+      showCare: s.showCare,
+      supportRequest: s.supportRequest,
+      revokedAt: s.revokedAt === null ? null : toIsoString(s.revokedAt)
+    }));
+
+    return {
+      status: 'ok',
+      data: {
+        syncVersion: Number(row.sync_version),
+        onboarding,
+        periods,
+        dailyLogs,
+        forecast,
+        carePreferences,
+        shares
+      }
+    };
+  }
+
+  async updateProfileSettings(
+    input: ProfileSettingsUpdateInput
+  ): Promise<ProfileSettingsUpdateResult> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, input.ownerId)) {
         return { status: 'deletion_pending' };
       }
 
-      const profileRes = await client.query<ProfileRow>(
-        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, time_zone
-         FROM tracker.profiles
-         WHERE owner_id = $1`,
-        [ownerId]
+      const hasUsualCycleLength = input.usualCycleLength !== undefined;
+      const res = await client.query<{
+        onboarding_completed_at: Date | string | null;
+        usual_cycle_length: number | null;
+        irregular_mode: boolean;
+        sync_version: string | number;
+      }>(
+        `INSERT INTO tracker.profiles (
+           owner_id, usual_cycle_length, irregular_mode, time_zone, sync_version, updated_at
+         )
+         VALUES (
+           $1,
+           CASE WHEN $2 THEN $3::integer ELSE NULL END,
+           COALESCE($4::boolean, false),
+           COALESCE($5::text, 'UTC'),
+           2,
+           $6
+         )
+         ON CONFLICT (owner_id) DO UPDATE
+         SET usual_cycle_length = CASE WHEN $2 THEN $3::integer ELSE tracker.profiles.usual_cycle_length END,
+             irregular_mode = COALESCE($4::boolean, tracker.profiles.irregular_mode),
+             time_zone = COALESCE($5::text, tracker.profiles.time_zone),
+             sync_version = tracker.profiles.sync_version + 1,
+             updated_at = EXCLUDED.updated_at
+         RETURNING onboarding_completed_at, usual_cycle_length, irregular_mode, sync_version`,
+        [
+          input.ownerId,
+          hasUsualCycleLength,
+          input.usualCycleLength ?? null,
+          input.irregularMode ?? null,
+          input.timeZone ?? null,
+          input.now
+        ]
       );
-      const profileRow = profileRes.rows[0];
-      const onboarding: OnboardingState = {
-        completed: profileRow?.onboarding_completed_at != null,
-        usualCycleLength: profileRow?.usual_cycle_length ?? null
-      };
 
-      const periodsRes = await client.query<PeriodRow>(
-        `SELECT id, owner_id, starts_on::text AS starts_on, ends_on::text AS ends_on, revision, deleted
-         FROM tracker.periods
-         WHERE owner_id = $1
-         ORDER BY starts_on DESC, id ASC`,
-        [ownerId]
-      );
-      const periods = periodsRes.rows.map(mapPeriodRow);
-      const starts = periods
-        .filter((p) => !p.deleted)
-        .slice(0, FORECAST_MAX_STARTS)
-        .map((p) => p.startsOn);
-      const forecast = computeForecast(starts, onboarding.usualCycleLength);
-
-      const prefRes = await client.query<{ hidden_categories: string[] }>(
-        `SELECT hidden_categories
-         FROM tracker.care_preferences
-         WHERE owner_id = $1`,
-        [ownerId]
-      );
-      const carePreferences: CarePreferences = {
-        hiddenCategories: prefRes.rows[0]?.hidden_categories ?? []
-      };
-
-      const sharesRes = await client.query<ShareRow>(
-        `SELECT id, owner_id, partner_id, expires_at, show_window, show_care, support_request, revoked_at
-         FROM tracker.shares
-         WHERE owner_id = $1 AND revoked_at IS NULL
-         ORDER BY expires_at ASC, id ASC`,
-        [ownerId]
-      );
-      const shares = sharesRes.rows.map(mapShareRow);
-
-      await client.query('COMMIT');
+      const row = res.rows[0]!;
       return {
         status: 'ok',
-        data: {
-          onboarding,
-          periods,
-          forecast,
-          carePreferences,
-          shares
-        }
+        onboarding: {
+          completed: row.onboarding_completed_at != null,
+          usualCycleLength: row.usual_cycle_length,
+          irregularMode: row.irregular_mode
+        },
+        syncVersion: Number(row.sync_version)
       };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
+  }
+
+  async listOwnerDailyLogs(
+    ownerId: string,
+    range: { from: LocalDate; to: LocalDate }
+  ): Promise<{ status: 'ok'; dailyLogs: DailyLogRecord[] } | { status: 'deletion_pending' }> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const res = await client.query<DailyLogRow>(
+        `SELECT log_date::text AS log_date, flow, pain, mood_mask, symptom_mask,
+                custom_tags, note, revision, deleted, updated_at
+         FROM tracker.daily_logs
+         WHERE owner_id = $1
+           AND log_date >= $2::date
+           AND log_date <= $3::date
+         ORDER BY log_date DESC`,
+        [ownerId, range.from, range.to]
+      );
+
+      return { status: 'ok', dailyLogs: res.rows.map(mapDailyLogRow) };
+    });
+  }
+
+  async upsertDailyLog(input: DailyLogUpsertInput): Promise<DailyLogUpsertResult> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, input.ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const existingRes = await client.query<DailyLogRow>(
+        `SELECT log_date::text AS log_date, flow, pain, mood_mask, symptom_mask,
+                custom_tags, note, revision, deleted, updated_at
+         FROM tracker.daily_logs
+         WHERE owner_id = $1 AND log_date = $2::date
+         FOR UPDATE`,
+        [input.ownerId, input.logDate]
+      );
+      const existingRow = existingRes.rows[0];
+
+      if (!existingRow) {
+        if (input.expectedRevision !== 0) {
+          return { status: 'conflict', current: null };
+        }
+
+        const inserted = await client.query<DailyLogRow>(
+          `INSERT INTO tracker.daily_logs (
+             owner_id, log_date, flow, pain, mood_mask, symptom_mask,
+             custom_tags, note, revision, deleted, updated_at
+           )
+           VALUES ($1, $2::date, $3, $4, $5, $6, $7::text[], $8, 1, $9, $10)
+           RETURNING log_date::text AS log_date, flow, pain, mood_mask, symptom_mask,
+                     custom_tags, note, revision, deleted, updated_at`,
+          [
+            input.ownerId,
+            input.logDate,
+            input.flow,
+            input.pain,
+            input.moodMask,
+            input.symptomMask,
+            input.customTags,
+            input.note,
+            input.deleted,
+            input.now
+          ]
+        );
+        const syncVersion = await this.bumpSyncVersionClient(client, input.ownerId, input.now);
+        return {
+          status: 'created',
+          dailyLog: mapDailyLogRow(inserted.rows[0]!),
+          syncVersion
+        };
+      }
+
+      const current = mapDailyLogRow(existingRow);
+      if (current.revision !== input.expectedRevision) {
+        return { status: 'conflict', current };
+      }
+
+      const updated = await client.query<DailyLogRow>(
+        `UPDATE tracker.daily_logs
+         SET flow = $3,
+             pain = $4,
+             mood_mask = $5,
+             symptom_mask = $6,
+             custom_tags = $7::text[],
+             note = $8,
+             deleted = $9,
+             revision = revision + 1,
+             updated_at = $10
+         WHERE owner_id = $1 AND log_date = $2::date
+         RETURNING log_date::text AS log_date, flow, pain, mood_mask, symptom_mask,
+                   custom_tags, note, revision, deleted, updated_at`,
+        [
+          input.ownerId,
+          input.logDate,
+          input.flow,
+          input.pain,
+          input.moodMask,
+          input.symptomMask,
+          input.customTags,
+          input.note,
+          input.deleted,
+          input.now
+        ]
+      );
+      const syncVersion = await this.bumpSyncVersionClient(client, input.ownerId, input.now);
+      return {
+        status: 'updated',
+        dailyLog: mapDailyLogRow(updated.rows[0]!),
+        syncVersion
+      };
+    });
   }
 
   async getOnboarding(
@@ -234,7 +600,7 @@ export class PgTrackerRepository implements TrackerRepository {
       }
 
       const res = await client.query<ProfileRow>(
-        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, time_zone
+        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, irregular_mode, sync_version, time_zone
          FROM tracker.profiles
          WHERE owner_id = $1`,
         [ownerId]
@@ -244,7 +610,8 @@ export class PgTrackerRepository implements TrackerRepository {
         status: 'ok',
         onboarding: {
           completed: row?.onboarding_completed_at != null,
-          usualCycleLength: row?.usual_cycle_length ?? null
+          usualCycleLength: row?.usual_cycle_length ?? null,
+          irregularMode: row?.irregular_mode ?? false
         }
       };
     });
@@ -267,7 +634,7 @@ export class PgTrackerRepository implements TrackerRepository {
       }
 
       const profileRes = await client.query<ProfileRow>(
-        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, time_zone
+        `SELECT owner_id, onboarding_completed_at, usual_cycle_length, irregular_mode, sync_version, time_zone
          FROM tracker.profiles
          WHERE owner_id = $1
          FOR UPDATE`,
@@ -315,14 +682,18 @@ export class PgTrackerRepository implements TrackerRepository {
       }
 
       const timeZone = input.timeZone ?? existing?.time_zone ?? 'UTC';
-      await client.query(
-        `INSERT INTO tracker.profiles (owner_id, onboarding_completed_at, usual_cycle_length, time_zone, updated_at)
-         VALUES ($1, $2, $3, $4, $2)
+      const upsertedProfile = await client.query<{ irregular_mode: boolean }>(
+        `INSERT INTO tracker.profiles (
+           owner_id, onboarding_completed_at, usual_cycle_length, time_zone, sync_version, updated_at
+         )
+         VALUES ($1, $2, $3, $4, 2, $2)
          ON CONFLICT (owner_id) DO UPDATE
          SET onboarding_completed_at = EXCLUDED.onboarding_completed_at,
              usual_cycle_length = EXCLUDED.usual_cycle_length,
              time_zone = EXCLUDED.time_zone,
-             updated_at = EXCLUDED.updated_at`,
+             sync_version = tracker.profiles.sync_version + 1,
+             updated_at = EXCLUDED.updated_at
+         RETURNING irregular_mode`,
         [input.ownerId, input.now, input.usualCycleLength, timeZone]
       );
 
@@ -330,7 +701,8 @@ export class PgTrackerRepository implements TrackerRepository {
         status: 'completed',
         onboarding: {
           completed: true,
-          usualCycleLength: input.usualCycleLength
+          usualCycleLength: input.usualCycleLength,
+          irregularMode: upsertedProfile.rows[0]?.irregular_mode ?? false
         }
       };
     });
@@ -459,6 +831,8 @@ export class PgTrackerRepository implements TrackerRepository {
         [input.ownerId, normalized, input.now]
       );
 
+      await this.bumpSyncVersionClient(client, input.ownerId, input.now);
+
       return {
         status: 'ok',
         preferences: {
@@ -521,6 +895,7 @@ export class PgTrackerRepository implements TrackerRepository {
            RETURNING id, owner_id, starts_on::text AS starts_on, ends_on::text AS ends_on, revision, deleted`,
           [input.id, input.ownerId, input.startsOn, input.endsOn, input.deleted]
         );
+        await this.bumpSyncVersionClient(client, input.ownerId);
         return { status: 'created', period: mapPeriodRow(inserted.rows[0]!) };
       }
 
@@ -557,6 +932,7 @@ export class PgTrackerRepository implements TrackerRepository {
          RETURNING id, owner_id, starts_on::text AS starts_on, ends_on::text AS ends_on, revision, deleted`,
         [input.id, input.ownerId, input.startsOn, input.endsOn, input.deleted]
       );
+      await this.bumpSyncVersionClient(client, input.ownerId);
       return { status: 'updated', period: mapPeriodRow(updated.rows[0]!) };
     });
   }
@@ -587,6 +963,7 @@ export class PgTrackerRepository implements TrackerRepository {
           input.supportRequest
         ]
       );
+      await this.bumpSyncVersionClient(client, input.ownerId);
       return { status: 'created', share: mapShareRow(res.rows[0]!) };
     });
   }
@@ -640,6 +1017,7 @@ export class PgTrackerRepository implements TrackerRepository {
         if (!row) {
           return { status: 'unavailable' };
         }
+        await this.bumpSyncVersionClient(client, row.owner_id, input.now);
         return { status: 'redeemed', share: mapShareRow(row) };
       });
     } catch (error) {
@@ -675,6 +1053,7 @@ export class PgTrackerRepository implements TrackerRepository {
       if (!row) {
         return { status: 'not_found' };
       }
+      await this.bumpSyncVersionClient(client, input.ownerId);
       return { status: 'updated', share: mapShareRow(row) };
     });
   }
@@ -684,21 +1063,28 @@ export class PgTrackerRepository implements TrackerRepository {
     actingUserId: string;
     now: Date;
   }): Promise<ShareRevokeResult> {
-    const res = await this.pool.query<{ id: string; revoked_at: Date | string }>(
-      `UPDATE tracker.shares
-       SET revoked_at = $3
-       WHERE id = $1
-         AND revoked_at IS NULL
-         AND (owner_id = $2 OR partner_id = $2)
-       RETURNING id, revoked_at`,
-      [input.shareId, input.actingUserId, input.now]
-    );
+    return this.withTransaction(async (client) => {
+      const res = await client.query<{
+        id: string;
+        owner_id: string;
+        revoked_at: Date | string;
+      }>(
+        `UPDATE tracker.shares
+         SET revoked_at = $3
+         WHERE id = $1
+           AND revoked_at IS NULL
+           AND (owner_id = $2 OR partner_id = $2)
+         RETURNING id, owner_id, revoked_at`,
+        [input.shareId, input.actingUserId, input.now]
+      );
 
-    const row = res.rows[0];
-    if (!row) {
-      return { status: 'not_found' };
-    }
-    return { status: 'revoked', id: row.id, revokedAt: toIsoString(row.revoked_at) };
+      const row = res.rows[0];
+      if (!row) {
+        return { status: 'not_found' };
+      }
+      await this.bumpSyncVersionClient(client, row.owner_id, input.now);
+      return { status: 'revoked', id: row.id, revokedAt: toIsoString(row.revoked_at) };
+    });
   }
 
   async getSharedView(input: {
@@ -879,6 +1265,15 @@ export class PgTrackerRepository implements TrackerRepository {
         [ownerId]
       );
 
+      const dailyLogsRes = await client.query<DailyLogRow>(
+        `SELECT log_date::text AS log_date, flow, pain, mood_mask, symptom_mask,
+                custom_tags, note, revision, deleted, updated_at
+         FROM tracker.daily_logs
+         WHERE owner_id = $1
+         ORDER BY log_date DESC`,
+        [ownerId]
+      );
+
       const profileRes = await client.query<{ usual_cycle_length: number | null }>(
         `SELECT usual_cycle_length
          FROM tracker.profiles
@@ -888,6 +1283,7 @@ export class PgTrackerRepository implements TrackerRepository {
 
       const value = await exporter({
         periods: res.rows.map(mapPeriodRow),
+        dailyLogs: dailyLogsRes.rows.map(mapDailyLogRow),
         usualCycleLength: profileRes.rows[0]?.usual_cycle_length ?? null
       });
       return { status: 'ok', value };
@@ -933,6 +1329,7 @@ export class PgTrackerRepository implements TrackerRepository {
   async completeAccountDeletionCleanup(ownerId: string): Promise<void> {
     // Auth user deletion cascades tracker tables; this removes any residual rows if Auth user was already deleted.
     await this.withTransaction(async (client) => {
+      await client.query('DELETE FROM tracker.daily_logs WHERE owner_id = $1', [ownerId]);
       await client.query('DELETE FROM tracker.periods WHERE owner_id = $1', [ownerId]);
       await client.query('DELETE FROM tracker.shares WHERE owner_id = $1 OR partner_id = $1', [
         ownerId

@@ -29,7 +29,8 @@ async function main(): Promise<void> {
     ? new SupabaseStorageClient({
         supabaseUrl: config.supabaseUrl,
         serviceRoleKey: config.supabaseServiceRoleKey,
-        bucket: config.exportBucket
+        bucket: config.exportBucket,
+        feedbackBucket: config.feedbackBucket
       })
     : null;
 

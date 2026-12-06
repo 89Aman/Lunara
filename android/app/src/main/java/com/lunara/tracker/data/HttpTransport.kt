@@ -51,7 +51,13 @@ class UrlConnectionHttpTransport(
                 }
             }
             val code = connection.responseCode
-            val stream = if (code in 200..399) connection.inputStream else connection.errorStream
+            val stream = if (code == HttpURLConnection.HTTP_NOT_MODIFIED || code == HttpURLConnection.HTTP_NO_CONTENT) {
+                null
+            } else if (code in 200..399) {
+                runCatching { connection.inputStream }.getOrNull()
+            } else {
+                runCatching { connection.errorStream }.getOrNull()
+            }
             val text = if (stream != null) {
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
             } else {

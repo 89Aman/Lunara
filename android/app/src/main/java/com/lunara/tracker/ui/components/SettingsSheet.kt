@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.AlertDialog
@@ -26,11 +27,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,12 +65,25 @@ fun SettingsSheet(
     onDeleteAccount: () -> Unit,
     appPreferences: AppPreferences = AppPreferences(),
     onUpdatePreferences: (AppPreferences) -> Unit = {},
-    onOpenCosmos: () -> Unit = {}
+    irregularMode: Boolean = appPreferences.irregularMode,
+    onToggleIrregularMode: (Boolean) -> Unit = {},
+    hasPinConfigured: Boolean = false,
+    biometricsAvailable: Boolean = false,
+    onSetPin: (String) -> Boolean = { false },
+    onToggleAppLock: (Boolean) -> Unit = {},
+    onToggleBiometrics: (Boolean) -> Unit = {},
+    onClearPin: () -> Unit = {},
+    onExportDoctorPdf: () -> Unit = {},
+    onOpenCosmos: () -> Unit = {},
+    onOpenFeedback: () -> Unit = {}
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var showPinDialog by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = LunaraColors.SurfaceWhite
     ) {
         Column(
@@ -77,57 +95,10 @@ fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Settings & Customization",
+                text = "Settings",
                 style = MaterialTheme.typography.titleLarge,
                 color = LunaraColors.InkPrimary
             )
-
-            Surface(
-                color = LunaraColors.IndigoTint,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Cosmic Profile & Horoscope",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LunaraColors.IndigoDeep
-                        )
-                        Text(
-                            text = "View your personal type and daily reading",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LunaraColors.InkSecondary
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onOpenCosmos()
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(16.dp)
-                        )
-                        Text("Open")
-                    }
-                }
-            }
 
             Surface(
                 color = LunaraColors.SurfaceSubtle,
@@ -187,6 +158,13 @@ fun SettingsSheet(
                     )
 
                     PreferenceToggleRow(
+                        title = "Irregular / PCOS Mode",
+                        subtitle = "Hide late-period countdown pressure and reminders; focus on cycle range and symptoms",
+                        checked = irregularMode,
+                        onCheckedChange = onToggleIrregularMode
+                    )
+
+                    PreferenceToggleRow(
                         title = "Show fertility & ovulation phases",
                         subtitle = "Display high pregnancy chance days on Calendar",
                         checked = appPreferences.showFertilityPhases,
@@ -203,6 +181,82 @@ fun SettingsSheet(
                             onUpdatePreferences(appPreferences.copy(compactMode = checked))
                         }
                     )
+
+                    PreferenceToggleRow(
+                        title = "Daily greetings & period wishes",
+                        subtitle = "Warm daily messages and gentle wishes during periods",
+                        checked = appPreferences.notificationsEnabled,
+                        onCheckedChange = { checked ->
+                            onUpdatePreferences(appPreferences.copy(notificationsEnabled = checked))
+                        }
+                    )
+
+                    if (appPreferences.notificationsEnabled) {
+                        if (!irregularMode) {
+                            PreferenceToggleRow(
+                                title = "2-day period reminder",
+                                subtitle = "Notify 2 days before your predicted period starts",
+                                checked = appPreferences.periodReminderEnabled,
+                                onCheckedChange = { checked ->
+                                    onUpdatePreferences(appPreferences.copy(periodReminderEnabled = checked))
+                                }
+                            )
+                        } else {
+                            Text(
+                                text = "2-day period countdown reminders are paused while Irregular / PCOS Mode is active.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LunaraColors.InkSecondary
+                            )
+                        }
+
+                        StepperRow(
+                            label = "Daily notification time",
+                            valueText = formatHourLabel(appPreferences.dailyGreetingHour),
+                            canDecrement = appPreferences.dailyGreetingHour > 6,
+                            canIncrement = appPreferences.dailyGreetingHour < 22,
+                            onDecrement = {
+                                onUpdatePreferences(
+                                    appPreferences.copy(
+                                        dailyGreetingHour = (appPreferences.dailyGreetingHour - 1).coerceIn(6, 22)
+                                    )
+                                )
+                            },
+                            onIncrement = {
+                                onUpdatePreferences(
+                                    appPreferences.copy(
+                                        dailyGreetingHour = (appPreferences.dailyGreetingHour + 1).coerceIn(6, 22)
+                                    )
+                                )
+                            }
+                        )
+                    }
+
+                    PreferenceToggleRow(
+                        title = "Warm launch sound",
+                        subtitle = "Play a soft chime when Lunara opens",
+                        checked = appPreferences.launchChimeEnabled,
+                        onCheckedChange = { checked ->
+                            onUpdatePreferences(appPreferences.copy(launchChimeEnabled = checked))
+                        }
+                    )
+
+                    PreferenceToggleRow(
+                        title = "Shake to send feedback",
+                        subtitle = "Shake your phone to attach a screenshot and report a bug",
+                        checked = appPreferences.shakeToFeedbackEnabled,
+                        onCheckedChange = { checked ->
+                            onUpdatePreferences(appPreferences.copy(shakeToFeedbackEnabled = checked))
+                        }
+                    )
+
+                    OutlinedButton(
+                        onClick = onOpenFeedback,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                    ) {
+                        Text("Report a Bug or Send Feedback", color = LunaraColors.IndigoDeep)
+                    }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -229,6 +283,76 @@ fun SettingsSheet(
                                         labelColor = LunaraColors.InkPrimary
                                     )
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = LunaraColors.SurfaceSubtle,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "App Lock & Privacy",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = LunaraColors.InkPrimary
+                    )
+
+                    PreferenceToggleRow(
+                        title = "Require PIN on launch & resume",
+                        subtitle = if (hasPinConfigured) {
+                            "Lock Lunara with your 4–6 digit PIN"
+                        } else {
+                            "Set a 4–6 digit PIN stored encrypted on this device"
+                        },
+                        checked = appPreferences.appLockEnabled && hasPinConfigured,
+                        onCheckedChange = { checked ->
+                            if (checked && !hasPinConfigured) {
+                                showPinDialog = true
+                            } else {
+                                onToggleAppLock(checked)
+                            }
+                        }
+                    )
+
+                    if (appPreferences.appLockEnabled && hasPinConfigured && biometricsAvailable) {
+                        PreferenceToggleRow(
+                            title = "Unlock with biometrics / device credential",
+                            subtitle = "Use fingerprint, face, or screen lock when available",
+                            checked = appPreferences.biometricsEnabled,
+                            onCheckedChange = onToggleBiometrics
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showPinDialog = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, LunaraColors.IndigoNight)
+                        ) {
+                            Text(
+                                text = if (hasPinConfigured) "Change PIN" else "Set PIN",
+                                color = LunaraColors.IndigoNight
+                            )
+                        }
+                        if (hasPinConfigured) {
+                            OutlinedButton(
+                                onClick = onClearPin,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                            ) {
+                                Text("Remove PIN", color = LunaraColors.PeriodRose)
                             }
                         }
                     }
@@ -270,6 +394,18 @@ fun SettingsSheet(
                         )
                     }
                 }
+            }
+
+            OutlinedButton(
+                onClick = onExportDoctorPdf,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, LunaraColors.CareSage)
+            ) {
+                Text(
+                    text = "Export 1-Page Doctor Visit PDF",
+                    color = LunaraColors.CareSage
+                )
             }
 
             OutlinedButton(
@@ -344,6 +480,18 @@ fun SettingsSheet(
         }
     }
 
+    if (showPinDialog) {
+        SetPinDialog(
+            hasExistingPin = hasPinConfigured,
+            onDismiss = { showPinDialog = false },
+            onConfirmPin = { newPin ->
+                if (onSetPin(newPin)) {
+                    showPinDialog = false
+                }
+            }
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -371,6 +519,85 @@ fun SettingsSheet(
             }
         )
     }
+}
+
+@Composable
+private fun SetPinDialog(
+    hasExistingPin: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmPin: (String) -> Unit
+) {
+    var pin by rememberSaveable { mutableStateOf("") }
+    var confirmPin by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (hasExistingPin) "Change App Lock PIN" else "Set App Lock PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Choose a 4 to 6 digit PIN. Your PIN is hashed with PBKDF2 and stored encrypted on this device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LunaraColors.InkSecondary
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { next ->
+                        if (next.length <= 6 && next.all { it.isDigit() }) {
+                            pin = next
+                            error = null
+                        }
+                    },
+                    label = { Text("Enter 4–6 digit PIN") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { next ->
+                        if (next.length <= 6 && next.all { it.isDigit() }) {
+                            confirmPin = next
+                            error = null
+                        }
+                    },
+                    label = { Text("Confirm PIN") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LunaraColors.PeriodRose
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        pin.length !in 4..6 -> error = "PIN must be 4 to 6 digits."
+                        pin != confirmPin -> error = "PINs do not match."
+                        else -> onConfirmPin(pin)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+            ) {
+                Text("Save PIN")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -464,4 +691,15 @@ private fun PreferenceToggleRow(
             )
         )
     }
+}
+
+private fun formatHourLabel(hour24: Int): String {
+    val h = hour24.coerceIn(0, 23)
+    val suffix = if (h < 12) "AM" else "PM"
+    val hour12 = when {
+        h == 0 -> 12
+        h > 12 -> h - 12
+        else -> h
+    }
+    return "$hour12:00 $suffix"
 }

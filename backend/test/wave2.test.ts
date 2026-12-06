@@ -16,7 +16,11 @@ describe('Wave 2: onboarding, forecast, care sharing, and public Android endpoin
       headers: { authorization: `Bearer ${token}` }
     });
     assert.equal(initial.statusCode, 200);
-    assert.deepEqual(initial.json(), { completed: false, usualCycleLength: null });
+    assert.deepEqual(initial.json(), {
+      completed: false,
+      usualCycleLength: null,
+      irregularMode: false
+    });
 
     // Log a prior period start before onboarding.
     const priorId = randomUUID();

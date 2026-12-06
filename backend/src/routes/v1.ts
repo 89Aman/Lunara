@@ -1,9 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AuthError, isFreshAuth, type AuthUser, type TokenVerifier } from '../auth/jwt.js';
 import { generateInviteToken, hashInviteToken } from '../auth/tokens.js';
 import type { TrackerRepository } from '../db/repository.js';
-import { compareLocalDates, isValidLocalDate, isValidTimeZone } from '../domain/date.js';
+import {
+  addDays,
+  compareLocalDates,
+  diffDays,
+  formatDateInTimeZone,
+  isValidLocalDate,
+  isValidTimeZone
+} from '../domain/date.js';
 import { computeForecast, FORECAST_MAX_STARTS } from '../domain/forecast.js';
 import type { RateLimiter } from '../middleware/rate-limit.js';
 import type { AuthAdminClient } from '../services/auth-admin.js';
@@ -15,6 +23,7 @@ import {
   type ZodiacSign
 } from '../services/horoscope.js';
 import type { StorageClient } from '../services/storage.js';
+import { getWellnessFeed } from '../services/wellness.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -29,6 +38,54 @@ const uuidParamSchema = z.object({
 const localDateSchema = z.string().refine(isValidLocalDate, {
   message: 'Must be a valid YYYY-MM-DD calendar date'
 });
+
+const dailyLogDateParamSchema = z.object({
+  date: localDateSchema
+});
+
+const dailyLogQuerySchema = z.object({
+  from: localDateSchema.optional(),
+  to: localDateSchema.optional()
+});
+
+const dailyLogPutBodySchema = z.object({
+  flow: z.number().int().min(0).max(4).default(0),
+  pain: z.number().int().min(0).max(4).default(0),
+  moodMask: z.number().int().min(0).max(1_073_741_823).default(0),
+  symptomMask: z.number().int().min(0).max(1_073_741_823).default(0),
+  customTags: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
+  note: z
+    .string()
+    .trim()
+    .min(1, 'note must be at least 1 character when provided')
+    .max(500, 'note must be at most 500 characters')
+    .nullable()
+    .default(null),
+  expectedRevision: z.number().int().min(0),
+  deleted: z.boolean().default(false)
+});
+
+const profileSettingsPatchBodySchema = z
+  .object({
+    irregularMode: z.boolean().optional(),
+    usualCycleLength: z.number().int().min(15).max(90).nullable().optional(),
+    timeZone: z
+      .string()
+      .trim()
+      .refine(isValidTimeZone, {
+        message: 'Must be a valid IANA time zone'
+      })
+      .optional()
+  })
+  .refine(
+    (data) =>
+      data.irregularMode !== undefined ||
+      data.usualCycleLength !== undefined ||
+      data.timeZone !== undefined,
+    {
+      message: 'At least one setting field must be provided'
+    }
+  );
 
 const periodPutBodySchema = z
   .object({
@@ -117,6 +174,22 @@ export interface V1RouteDependencies {
   now?: () => Date;
 }
 
+function formatSyncEtag(syncVersion: number): string {
+  return `W/"v${syncVersion}"`;
+}
+
+function etagMatchesHeader(ifNoneMatch: string | string[] | undefined, etag: string): boolean {
+  if (!ifNoneMatch) {
+    return false;
+  }
+  const raw = Array.isArray(ifNoneMatch) ? ifNoneMatch.join(',') : ifNoneMatch;
+  const normalizedTarget = etag.replace(/^W\//, '');
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .some((candidate) => candidate === '*' || candidate.replace(/^W\//, '') === normalizedTarget);
+}
+
 function sendError(
   reply: FastifyReply,
   statusCode: number,
@@ -174,17 +247,161 @@ export async function registerV1Routes(
     return reply.code(200).send({ horoscope });
   });
 
-  // GET /v1/bootstrap - Batched single-transaction owner state sync.
+  // GET /v1/bootstrap - Single-query owner state sync with ETag / 304 Not Modified support.
   app.get('/bootstrap', async (request, reply) => {
-    reply.header('Cache-Control', 'no-store');
     const ownerId = request.authUser!.userId;
-    const result = await deps.repository.getOwnerBootstrap(ownerId);
+    const ifNoneMatch = request.headers['if-none-match'];
+
+    if (ifNoneMatch) {
+      const versionResult = await deps.repository.getOwnerSyncVersion(ownerId);
+      if (versionResult.status === 'deletion_pending') {
+        reply.header('Cache-Control', 'no-store');
+        return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+      }
+
+      const etag = formatSyncEtag(versionResult.syncVersion);
+      if (etagMatchesHeader(ifNoneMatch, etag)) {
+        reply.header('ETag', etag);
+        reply.header('Cache-Control', 'private, no-cache');
+        return reply.code(304).send();
+      }
+    }
+
+    const dailyLogsSince = addDays(formatDateInTimeZone(nowFn(), 'UTC'), -180);
+    const result = await deps.repository.getOwnerBootstrap(ownerId, { dailyLogsSince });
+
+    if (result.status === 'deletion_pending') {
+      reply.header('Cache-Control', 'no-store');
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    reply.header('ETag', formatSyncEtag(result.data.syncVersion));
+    reply.header('Cache-Control', 'private, no-cache');
+    return reply.code(200).send(result.data);
+  });
+
+  // PATCH /v1/profile/settings - Update irregularMode, usualCycleLength, or timeZone and bump syncVersion.
+  app.patch('/profile/settings', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const bodyResult = profileSettingsPatchBodySchema.safeParse(request.body);
+    if (!bodyResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid profile settings payload', {
+        issues: bodyResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.updateProfileSettings({
+      ownerId,
+      irregularMode: bodyResult.data.irregularMode,
+      usualCycleLength: bodyResult.data.usualCycleLength,
+      timeZone: bodyResult.data.timeZone,
+      now: nowFn()
+    });
 
     if (result.status === 'deletion_pending') {
       return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
     }
 
-    return reply.code(200).send(result.data);
+    return reply.code(200).send({
+      onboarding: result.onboarding,
+      syncVersion: result.syncVersion
+    });
+  });
+
+  // GET /v1/daily-logs - List owner daily check-in logs in a bounded date window (default 180d, max 400d).
+  app.get('/daily-logs', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const queryResult = dailyLogQuerySchema.safeParse(request.query);
+    if (!queryResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid daily logs date range', {
+        issues: queryResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const todayUtc = formatDateInTimeZone(nowFn(), 'UTC');
+    const to = queryResult.data.to ?? todayUtc;
+    const from = queryResult.data.from ?? addDays(to, -180);
+
+    if (compareLocalDates(to, from) < 0) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Query parameter "to" must be on or after "from"');
+    }
+    if (diffDays(to, from) > 400) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Date range must not exceed 400 days');
+    }
+
+    const ownerId = request.authUser!.userId;
+    const result = await deps.repository.listOwnerDailyLogs(ownerId, { from, to });
+
+    if (result.status === 'deletion_pending') {
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    return reply.code(200).send({ dailyLogs: result.dailyLogs });
+  });
+
+  // PUT /v1/daily-logs/:date - Atomic create, update, or tombstone daily check-in with optimistic concurrency.
+  app.put('/daily-logs/:date', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const paramsResult = dailyLogDateParamSchema.safeParse(request.params);
+    if (!paramsResult.success) {
+      return sendError(reply, 400, 'INVALID_LOG_DATE', 'Log date must be a valid YYYY-MM-DD calendar date');
+    }
+
+    const bodyResult = dailyLogPutBodySchema.safeParse(request.body);
+    if (!bodyResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid daily log payload', {
+        issues: bodyResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const ownerId = request.authUser!.userId;
+    const uniqueTags = Array.from(new Set(bodyResult.data.customTags));
+    const result = await deps.repository.upsertDailyLog({
+      ownerId,
+      logDate: paramsResult.data.date,
+      flow: bodyResult.data.flow,
+      pain: bodyResult.data.pain,
+      moodMask: bodyResult.data.moodMask,
+      symptomMask: bodyResult.data.symptomMask,
+      customTags: uniqueTags,
+      note: bodyResult.data.note,
+      expectedRevision: bodyResult.data.expectedRevision,
+      deleted: bodyResult.data.deleted,
+      now: nowFn()
+    });
+
+    switch (result.status) {
+      case 'deletion_pending':
+        return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+      case 'conflict':
+        return reply.code(409).send({
+          error: {
+            code: 'REVISION_CONFLICT',
+            message: 'Daily log revision does not match current server state'
+          },
+          current: result.current
+        });
+      case 'created':
+        return reply.code(201).send({
+          dailyLog: result.dailyLog,
+          syncVersion: result.syncVersion
+        });
+      case 'updated':
+        return reply.code(200).send({
+          dailyLog: result.dailyLog,
+          syncVersion: result.syncVersion
+        });
+    }
   });
 
   // GET /v1/onboarding - Owner onboarding status and usual cycle length.
@@ -607,6 +824,18 @@ export async function registerV1Routes(
           revision: p.revision,
           deleted: p.deleted
         })),
+        dailyLogs: snapshot.dailyLogs.map((d) => ({
+          logDate: d.logDate,
+          flow: d.flow,
+          pain: d.pain,
+          moodMask: d.moodMask,
+          symptomMask: d.symptomMask,
+          customTags: d.customTags,
+          note: d.note,
+          revision: d.revision,
+          deleted: d.deleted,
+          updatedAt: d.updatedAt
+        })),
         forecast
       });
 
@@ -624,6 +853,86 @@ export async function registerV1Routes(
 
     return reply.code(201).send({
       export: exportRun.value
+    });
+  });
+
+  // GET /v1/wellness - Curated caring tips, women's health articles, and suggestions.
+  app.get('/wellness', async (_request, reply) => {
+    reply.header('Cache-Control', 'private, max-age=3600');
+    return reply.code(200).send({
+      wellness: getWellnessFeed()
+    });
+  });
+
+  const feedbackPostBodySchema = z.object({
+    category: z.enum(['bug', 'error', 'suggestion']).default('bug'),
+    message: z.string().trim().min(3).max(2000),
+    screenName: z.string().trim().max(80).optional(),
+    appVersion: z.string().trim().max(40).optional(),
+    deviceInfo: z.string().trim().max(160).optional(),
+    screenshotBase64: z.string().max(3_000_000).optional(),
+    screenshotMimeType: z.enum(['image/jpeg', 'image/png']).default('image/jpeg')
+  });
+
+  // POST /v1/feedback - Store user bug/feedback report and optional screenshot in private feedback bucket.
+  app.post('/feedback', { bodyLimit: 4 * 1024 * 1024 }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!deps.storage) {
+      return sendError(reply, 503, 'FEEDBACK_STORAGE_UNAVAILABLE', 'Feedback storage is not configured');
+    }
+
+    const userId = request.authUser!.userId;
+    const rate = deps.shareCreateLimiter.consume(`feedback:${userId}`);
+    if (!rate.allowed) {
+      reply.header('Retry-After', String(rate.retryAfterSeconds));
+      return sendError(reply, 429, 'RATE_LIMITED', 'Too many feedback submissions');
+    }
+
+    const bodyResult = feedbackPostBodySchema.safeParse(request.body);
+    if (!bodyResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid feedback report', {
+        issues: bodyResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    let screenshot: { bytes: Uint8Array; mimeType: 'image/jpeg' | 'image/png' } | undefined;
+    if (bodyResult.data.screenshotBase64 && bodyResult.data.screenshotBase64.trim().length > 0) {
+      const cleaned = bodyResult.data.screenshotBase64.replace(/^data:image\/(png|jpeg);base64,/i, '').trim();
+      const decoded = Buffer.from(cleaned, 'base64');
+      if (decoded.byteLength === 0 || decoded.byteLength > 2 * 1024 * 1024) {
+        return sendError(reply, 400, 'INVALID_SCREENSHOT', 'Screenshot must be a valid image under 2 MB');
+      }
+      screenshot = {
+        bytes: decoded,
+        mimeType: bodyResult.data.screenshotMimeType
+      };
+    }
+
+    const feedbackId = randomUUID();
+    const now = nowFn();
+    const reportJson = JSON.stringify({
+      id: feedbackId,
+      userId,
+      receivedAt: now.toISOString(),
+      category: bodyResult.data.category,
+      message: bodyResult.data.message,
+      screenName: bodyResult.data.screenName ?? null,
+      appVersion: bodyResult.data.appVersion ?? null,
+      deviceInfo: bodyResult.data.deviceInfo ?? null,
+      hasScreenshot: Boolean(screenshot)
+    });
+
+    const uploaded = await deps.storage.uploadFeedback(userId, feedbackId, reportJson, screenshot, now);
+    return reply.code(201).send({
+      feedback: {
+        id: feedbackId,
+        bucket: deps.storage.feedbackBucket,
+        receivedAt: now.toISOString(),
+        hasScreenshot: uploaded.screenshotPath !== null
+      }
     });
   });
 

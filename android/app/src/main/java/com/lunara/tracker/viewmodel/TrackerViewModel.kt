@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.data.AccountDeleteStatus
 import com.lunara.tracker.data.ApiResult
+import com.lunara.tracker.data.AppLockManager
 import com.lunara.tracker.data.AuthResult
 import com.lunara.tracker.data.HoroscopeClient
 import com.lunara.tracker.data.HoroscopeResult
@@ -16,10 +17,12 @@ import com.lunara.tracker.data.SupabaseAuthClient
 import com.lunara.tracker.domain.CosmicEngine
 import com.lunara.tracker.domain.CosmicReading
 import com.lunara.tracker.domain.CycleForecastEngine
+import com.lunara.tracker.model.AppLockConfig
 import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.AuthSession
 import com.lunara.tracker.model.CachedHoroscope
 import com.lunara.tracker.model.CarePreferences
+import com.lunara.tracker.model.DailyLogRecord
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.model.OnboardingState
 import com.lunara.tracker.model.OwnerCacheState
@@ -34,6 +37,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import android.os.Build
+import com.lunara.tracker.domain.WellnessEngine
+import com.lunara.tracker.model.WellnessFeed
+import com.lunara.tracker.notifications.LunaraNotificationScheduler
+import com.lunara.tracker.ui.components.AppIconManager
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -62,6 +70,8 @@ data class TrackerUiState(
     val onboardingSubmitting: Boolean = false,
     val onboardingError: String? = null,
     val periods: List<PeriodRecord> = emptyList(),
+    val dailyLogs: List<DailyLogRecord> = emptyList(),
+    val syncVersion: Long = 0L,
     val forecast: OwnerForecast = CycleForecastEngine.compute(emptyList(), null),
     val carePreferences: CarePreferences = CarePreferences(),
     val shares: List<ShareRecord> = emptyList(),
@@ -86,13 +96,24 @@ data class TrackerUiState(
     val userProfile: UserProfile = UserProfile(),
     val cosmicReading: CosmicReading = CosmicEngine.readingFor(UserProfile()),
     val horoscopeLoading: Boolean = false,
-    val initialSyncSkeleton: Boolean = false
+    val initialSyncSkeleton: Boolean = false,
+    val wellnessFeed: WellnessFeed = WellnessEngine.defaultFeed,
+    val feedbackSubmitting: Boolean = false,
+    val feedbackError: String? = null,
+    val hasPinConfigured: Boolean = false,
+    val isAppLocked: Boolean = false
 ) {
     val activePeriods: List<PeriodRecord>
         get() = periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
 
     val openPeriod: PeriodRecord?
         get() = activePeriods.firstOrNull { it.endsOn == null }
+
+    val activeDailyLogsByDate: Map<String, DailyLogRecord>
+        get() = dailyLogs.filter { !it.deleted && it.hasAnyData }.associateBy { it.logDate }
+
+    val effectiveIrregularMode: Boolean
+        get() = onboarding.irregularMode || appPreferences.irregularMode
 }
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
@@ -105,6 +126,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private val apiClient = LunaraApiClient(apiBaseUrl = BuildConfig.API_BASE_URL)
     private val horoscopeClient = HoroscopeClient()
     private var liveHoroscope: CachedHoroscope? = null
+    private var appLockConfig: AppLockConfig = AppLockConfig()
 
     private val _uiState = MutableStateFlow(TrackerUiState())
     val uiState: StateFlow<TrackerUiState> = _uiState.asStateFlow()
@@ -118,12 +140,17 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val prefs = sessionStore.readAppPreferences()
             val profile = sessionStore.readUserProfile()
+            val lockConfig = sessionStore.readAppLockConfig()
+            appLockConfig = lockConfig
+            val hasPin = lockConfig.isConfigured
             val today = _uiState.value.today
             _uiState.update {
                 it.copy(
                     appPreferences = prefs,
                     userProfile = profile,
-                    cosmicReading = CosmicEngine.readingFor(profile, today)
+                    cosmicReading = CosmicEngine.readingFor(profile, today),
+                    hasPinConfigured = hasPin,
+                    isAppLocked = prefs.appLockEnabled && hasPin
                 )
             }
             refreshHoroscope()
@@ -322,8 +349,10 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     authStep = AuthStep.AUTHENTICATED,
                     session = validSession,
+                    syncVersion = matchingCache?.syncVersion ?: 0L,
                     onboarding = matchingCache?.onboarding ?: OnboardingState(),
                     periods = matchingCache?.periods ?: emptyList(),
+                    dailyLogs = matchingCache?.dailyLogs ?: emptyList(),
                     forecast = matchingCache?.forecast
                         ?: CycleForecastEngine.compute(
                             matchingCache?.periods ?: emptyList(),
@@ -401,6 +430,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun forceSignOut(reason: String?) {
         sessionStore.clearAll()
+        appLockConfig = AppLockConfig()
         _uiState.value = TrackerUiState(
             authStep = AuthStep.ENTER_EMAIL,
             authError = reason,
@@ -408,10 +438,16 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun refreshOwnerData() {
+    fun refreshOwnerData(forceFullRefresh: Boolean = false) {
         viewModelScope.launch {
             val today = LocalDate.now()
             val liveText = currentLiveText()
+            val currentSyncVersion = _uiState.value.syncVersion
+            val sendIfNoneMatch = if (!forceFullRefresh && _uiState.value.onboardingLoaded && currentSyncVersion > 0L) {
+                currentSyncVersion
+            } else {
+                null
+            }
             _uiState.update {
                 it.copy(
                     syncLoading = true,
@@ -423,19 +459,39 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             }
             refreshHoroscope()
 
-            when (val res = withValidToken { apiClient.getBootstrap(it) }) {
-                is ApiResult.Success -> {
-                    val data = res.data
+            when (val res = withValidToken { apiClient.getBootstrap(it, ifNoneMatchSyncVersion = sendIfNoneMatch) }) {
+                is ApiResult.NotModified -> {
                     _uiState.update {
                         it.copy(
                             syncLoading = false,
                             syncError = null,
+                            onboardingLoaded = true,
+                            initialSyncSkeleton = false
+                        )
+                    }
+                }
+                is ApiResult.Success -> {
+                    val data = res.data
+                    val syncedPrefs = if (data.onboarding.irregularMode != _uiState.value.appPreferences.irregularMode) {
+                        _uiState.value.appPreferences.copy(irregularMode = data.onboarding.irregularMode).also {
+                            sessionStore.saveAppPreferences(it)
+                        }
+                    } else {
+                        _uiState.value.appPreferences
+                    }
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            syncError = null,
+                            syncVersion = data.syncVersion,
                             onboarding = data.onboarding,
                             onboardingLoaded = true,
                             periods = data.periods,
+                            dailyLogs = data.dailyLogs,
                             forecast = data.forecast,
                             carePreferences = data.carePreferences,
                             shares = data.shares,
+                            appPreferences = syncedPrefs,
                             deletionPending = false,
                             initialSyncSkeleton = false
                         )
@@ -683,6 +739,248 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             deleted = true,
             successMessage = "Period deleted"
         )
+    }
+
+    fun upsertDailyLog(
+        logDate: String,
+        flow: Int,
+        pain: Int,
+        moodMask: Int,
+        symptomMask: Int,
+        customTags: List<String>,
+        note: String?,
+        deleted: Boolean = false
+    ) {
+        if (runCatching { LocalDate.parse(logDate) }.isFailure) {
+            _uiState.update { it.copy(syncError = "Invalid date for daily check-in.") }
+            return
+        }
+        val safeFlow = flow.coerceIn(0, 4)
+        val safePain = pain.coerceIn(0, 4)
+        val safeTags = customTags
+            .map { it.trim().take(32) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(10)
+        val safeNote = note?.trim()?.take(500)?.takeIf { it.isNotEmpty() }
+
+        val existing = _uiState.value.dailyLogs.firstOrNull { it.logDate == logDate }
+        val expectedRevision = existing?.revision ?: 0
+        val optimistic = DailyLogRecord(
+            logDate = logDate,
+            flow = if (deleted) 0 else safeFlow,
+            pain = if (deleted) 0 else safePain,
+            moodMask = if (deleted) 0 else moodMask,
+            symptomMask = if (deleted) 0 else symptomMask,
+            customTags = if (deleted) emptyList() else safeTags,
+            note = if (deleted) null else safeNote,
+            revision = expectedRevision,
+            deleted = deleted
+        )
+
+        viewModelScope.launch {
+            val optimisticList = _uiState.value.dailyLogs.filterNot { it.logDate == logDate } + optimistic
+            _uiState.update {
+                it.copy(
+                    dailyLogs = optimisticList,
+                    syncLoading = true,
+                    syncError = null
+                )
+            }
+            persistOwnerCache()
+
+            when (val res = withValidToken { token ->
+                apiClient.upsertDailyLog(
+                    accessToken = token,
+                    logDate = logDate,
+                    flow = optimistic.flow,
+                    pain = optimistic.pain,
+                    moodMask = optimistic.moodMask,
+                    symptomMask = optimistic.symptomMask,
+                    customTags = optimistic.customTags,
+                    note = optimistic.note,
+                    expectedRevision = expectedRevision,
+                    deleted = deleted
+                )
+            }) {
+                is ApiResult.Success -> {
+                    val saved = res.data.dailyLog
+                    val merged = _uiState.value.dailyLogs.filterNot { it.logDate == saved.logDate } + saved
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            dailyLogs = merged,
+                            syncVersion = maxOf(it.syncVersion, res.data.syncVersion),
+                            statusBanner = if (deleted) "Daily check-in cleared" else "Daily check-in saved"
+                        )
+                    }
+                    persistOwnerCache()
+                }
+                is ApiResult.DailyLogRevisionConflict -> {
+                    val serverLog = res.current
+                    val merged = if (serverLog != null) {
+                        _uiState.value.dailyLogs.filterNot { it.logDate == serverLog.logDate } + serverLog
+                    } else {
+                        _uiState.value.dailyLogs
+                    }
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            dailyLogs = merged,
+                            syncError = "Daily check-in changed on another device. Latest server version loaded."
+                        )
+                    }
+                    persistOwnerCache()
+                }
+                is ApiResult.DeletionPending -> {
+                    _uiState.update { it.copy(syncLoading = false, deletionPending = true) }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            syncError = "Saved locally (offline). Will sync when connected."
+                        )
+                    }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                }
+                else -> {
+                    _uiState.update { it.copy(syncLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun setIrregularMode(enabled: Boolean) {
+        viewModelScope.launch {
+            val nextPrefs = _uiState.value.appPreferences.copy(irregularMode = enabled)
+            sessionStore.saveAppPreferences(nextPrefs)
+            _uiState.update {
+                it.copy(
+                    appPreferences = nextPrefs,
+                    onboarding = it.onboarding.copy(irregularMode = enabled),
+                    statusBanner = if (enabled) "Irregular / PCOS mode enabled" else "Standard cycle mode enabled"
+                )
+            }
+            persistOwnerCache()
+
+            val cycleLen = _uiState.value.onboarding.usualCycleLength
+                ?: nextPrefs.preferredCycleLength
+            val tz = ZoneId.systemDefault().id
+            when (val res = withValidToken { token ->
+                apiClient.updateProfileSettings(
+                    accessToken = token,
+                    irregularMode = enabled,
+                    usualCycleLength = cycleLen,
+                    timeZone = tz
+                )
+            }) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            onboarding = res.data.onboarding,
+                            syncVersion = maxOf(it.syncVersion, res.data.syncVersion)
+                        )
+                    }
+                    persistOwnerCache()
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun setPin(pin: String): Boolean {
+        if (!AppLockManager.isValidPin(pin)) return false
+        val config = AppLockManager.createPinConfig(pin)
+        appLockConfig = config
+        viewModelScope.launch {
+            sessionStore.saveAppLockConfig(config)
+            val nextPrefs = _uiState.value.appPreferences.copy(appLockEnabled = true)
+            sessionStore.saveAppPreferences(nextPrefs)
+            _uiState.update {
+                it.copy(
+                    appPreferences = nextPrefs,
+                    hasPinConfigured = true,
+                    isAppLocked = false,
+                    statusBanner = "App lock PIN saved"
+                )
+            }
+        }
+        return true
+    }
+
+    fun verifyPin(pin: String): Boolean {
+        val ok = AppLockManager.verifyPin(pin, appLockConfig)
+        if (ok) {
+            _uiState.update { it.copy(isAppLocked = false) }
+        }
+        return ok
+    }
+
+    fun unlockWithBiometrics() {
+        _uiState.update { it.copy(isAppLocked = false) }
+    }
+
+    fun lockIfEnabled() {
+        val state = _uiState.value
+        if (state.authStep == AuthStep.AUTHENTICATED && state.appPreferences.appLockEnabled && state.hasPinConfigured) {
+            _uiState.update { it.copy(isAppLocked = true) }
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled && !appLockConfig.isConfigured) {
+                return@launch
+            }
+            val nextPrefs = _uiState.value.appPreferences.copy(
+                appLockEnabled = enabled,
+                biometricsEnabled = if (enabled) _uiState.value.appPreferences.biometricsEnabled else false
+            )
+            sessionStore.saveAppPreferences(nextPrefs)
+            _uiState.update {
+                it.copy(
+                    appPreferences = nextPrefs,
+                    isAppLocked = false,
+                    statusBanner = if (enabled) "App lock enabled" else "App lock disabled"
+                )
+            }
+        }
+    }
+
+    fun setBiometricsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val nextPrefs = _uiState.value.appPreferences.copy(biometricsEnabled = enabled)
+            sessionStore.saveAppPreferences(nextPrefs)
+            _uiState.update {
+                it.copy(
+                    appPreferences = nextPrefs,
+                    statusBanner = if (enabled) "Biometric unlock enabled" else "Biometric unlock disabled"
+                )
+            }
+        }
+    }
+
+    fun clearPin() {
+        appLockConfig = AppLockConfig()
+        viewModelScope.launch {
+            sessionStore.clearAppLockConfig()
+            val nextPrefs = _uiState.value.appPreferences.copy(
+                appLockEnabled = false,
+                biometricsEnabled = false
+            )
+            sessionStore.saveAppPreferences(nextPrefs)
+            _uiState.update {
+                it.copy(
+                    appPreferences = nextPrefs,
+                    hasPinConfigured = false,
+                    isAppLocked = false,
+                    statusBanner = "App lock PIN removed"
+                )
+            }
+        }
     }
 
     fun toggleCareCategoryHidden(category: String, hidden: Boolean) {
@@ -1029,7 +1327,87 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     statusBanner = "Preferences updated"
                 )
             }
+            syncNotifications()
         }
+    }
+
+    fun refreshWellness() {
+        viewModelScope.launch {
+            val res = withValidToken { token -> apiClient.getWellness(token) }
+            if (res is ApiResult.Success && res.data.tips.isNotEmpty()) {
+                _uiState.update { it.copy(wellnessFeed = res.data) }
+            }
+        }
+    }
+
+    fun submitFeedback(
+        category: String,
+        message: String,
+        screenName: String?,
+        screenshotJpegBytes: ByteArray?,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(feedbackSubmitting = true, feedbackError = null) }
+            val deviceInfo = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
+            val res = withValidToken { token ->
+                apiClient.submitFeedback(
+                    accessToken = token,
+                    category = category,
+                    message = message,
+                    screenName = screenName,
+                    appVersion = BuildConfig.VERSION_NAME,
+                    deviceInfo = deviceInfo,
+                    screenshotJpegBytes = screenshotJpegBytes
+                )
+            }
+            when (res) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            feedbackSubmitting = false,
+                            feedbackError = null,
+                            statusBanner = "Thank you — feedback received!"
+                        )
+                    }
+                    onSuccess()
+                }
+                is ApiResult.RateLimited -> {
+                    _uiState.update { it.copy(feedbackSubmitting = false, feedbackError = res.message) }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update { it.copy(feedbackSubmitting = false, feedbackError = res.message) }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(feedbackSubmitting = false, feedbackError = res.message) }
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(feedbackSubmitting = false, feedbackError = "Could not send feedback right now.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearFeedbackError() {
+        _uiState.update { it.copy(feedbackError = null) }
+    }
+
+    private fun syncNotifications() {
+        val state = _uiState.value
+        LunaraNotificationScheduler.syncSchedules(
+            context = getApplication(),
+            enabled = state.appPreferences.notificationsEnabled,
+            reminderEnabled = state.appPreferences.periodReminderEnabled,
+            hourOfDay = state.appPreferences.dailyGreetingHour,
+            predictedStartIso = state.forecast.predictedStartOn,
+            irregularMode = state.effectiveIrregularMode
+        )
+        AppIconManager.syncLauncherIcon(
+            context = getApplication(),
+            isPeriodActive = state.openPeriod != null
+        )
     }
 
     fun dismissBanner() {
@@ -1042,12 +1420,15 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         sessionStore.saveOwnerCache(
             OwnerCacheState(
                 userId = userId,
+                syncVersion = state.syncVersion,
                 onboarding = state.onboarding,
                 periods = state.periods,
+                dailyLogs = state.dailyLogs,
                 forecast = state.forecast,
                 carePreferences = state.carePreferences
             )
         )
+        syncNotifications()
     }
 
     companion object {

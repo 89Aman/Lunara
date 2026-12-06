@@ -31,6 +31,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -67,7 +71,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.ui.components.LunaraRoundLogo
 import com.lunara.tracker.ui.components.PeriodEditSheet
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.lunara.tracker.data.AppLockManager
+import com.lunara.tracker.domain.CycleForecastEngine
+import com.lunara.tracker.domain.CycleInsightsEngine
+import com.lunara.tracker.domain.DoctorReportPdfGenerator
+import com.lunara.tracker.ui.components.CapturedScreenshot
+import com.lunara.tracker.ui.components.DailyCheckInSheet
+import com.lunara.tracker.ui.components.FeedbackSheet
+import com.lunara.tracker.ui.components.InsightsSheet
+import com.lunara.tracker.ui.components.LaunchChimePlayer
+import com.lunara.tracker.ui.components.ShakeToFeedbackEffect
+import com.lunara.tracker.ui.components.captureActivityScreenshot
+import com.lunara.tracker.ui.components.findActivity
 import com.lunara.tracker.ui.components.SettingsSheet
+import com.lunara.tracker.ui.screens.AppLockScreen
 import com.lunara.tracker.ui.screens.AuthScreen
 import com.lunara.tracker.ui.screens.CalendarScreen
 import com.lunara.tracker.ui.screens.CosmosScreen
@@ -75,6 +98,7 @@ import com.lunara.tracker.ui.screens.OnboardingScreen
 import com.lunara.tracker.ui.screens.PartnerScreen
 import com.lunara.tracker.ui.screens.TodayScreen
 import com.lunara.tracker.ui.theme.LunaraColors
+import com.lunara.tracker.ui.theme.LunaraMotion
 import com.lunara.tracker.viewmodel.AuthStep
 import com.lunara.tracker.viewmodel.TrackerViewModel
 import java.time.LocalDate
@@ -94,23 +118,109 @@ fun LunaraApp(
     var activeTab by rememberSaveable { mutableStateOf(LunaraTab.TODAY) }
     var editingPeriod by remember { mutableStateOf<PeriodRecord?>(null) }
     var creatingPeriodDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var checkInDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var showInsights by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
+    var feedbackScreenshot by remember { mutableStateOf<CapturedScreenshot?>(null) }
+    var biometricError by remember { mutableStateOf<String?>(null) }
+    var suppressNextAutoLock by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val tabShiftPx = with(LocalDensity.current) { 16.dp.roundToPx() }
+    val todayListState = rememberLazyListState()
+    val calendarListState = rememberLazyListState()
+    val biometricsAvailable = remember(context) { AppLockManager.canUseBiometrics(context) }
+
+    val exportDoctorPdf: () -> Unit = {
+        val report = CycleInsightsEngine.compute(
+            periods = uiState.periods,
+            dailyLogs = uiState.dailyLogs,
+            forecast = uiState.forecast,
+            usualCycleLength = uiState.onboarding.usualCycleLength ?: uiState.appPreferences.preferredCycleLength,
+            periodDurationDays = uiState.appPreferences.periodDurationDays,
+            today = uiState.today,
+            windowMonths = 12
+        )
+        runCatching {
+            val pdfFile = DoctorReportPdfGenerator.generateOnePagePdf(
+                context = context,
+                report = report,
+                irregularMode = uiState.effectiveIrregularMode
+            )
+            val shareIntent = DoctorReportPdfGenerator.createShareIntent(context, pdfFile)
+            suppressNextAutoLock = true
+            context.startActivity(Intent.createChooser(shareIntent, "Share Doctor Visit Summary"))
+        }.onFailure {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Could not generate PDF right now.")
+            }
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     LaunchedEffect(Unit) {
-        delay(1400)
+        if (uiState.appPreferences.launchChimeEnabled) {
+            coroutineScope.launch { LaunchChimePlayer.playWarmLaunchChime(context) }
+        }
+        delay(LunaraMotion.SplashHoldMs)
         showSplash = false
     }
 
-    // Refresh partner view on foreground (and never persist partner data).
+    LaunchedEffect(uiState.authStep, uiState.appPreferences.notificationsEnabled) {
+        if (uiState.authStep == AuthStep.AUTHENTICATED) {
+            viewModel.refreshWellness()
+            if (uiState.appPreferences.notificationsEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
+    ShakeToFeedbackEffect(
+        enabled = uiState.authStep == AuthStep.AUTHENTICATED &&
+            !uiState.isAppLocked &&
+            uiState.appPreferences.shakeToFeedbackEnabled &&
+            !showFeedbackSheet,
+        onShakeDetected = {
+            val activity = context.findActivity()
+            if (activity != null) {
+                captureActivityScreenshot(activity) { shot ->
+                    feedbackScreenshot = shot
+                    viewModel.clearFeedbackError()
+                    showFeedbackSheet = true
+                }
+            } else {
+                feedbackScreenshot = null
+                viewModel.clearFeedbackError()
+                showFeedbackSheet = true
+            }
+        }
+    )
+
+    // Refresh partner view on foreground (and never persist partner data); enforce app lock on background.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && uiState.authStep == AuthStep.AUTHENTICATED) {
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (suppressNextAutoLock) {
+                    suppressNextAutoLock = false
+                } else {
+                    viewModel.lockIfEnabled()
+                }
+            } else if (event == Lifecycle.Event.ON_RESUME && uiState.authStep == AuthStep.AUTHENTICATED) {
                 if (uiState.activePartnerShareId != null) {
                     viewModel.refreshPartnerView()
                 }
@@ -211,11 +321,19 @@ fun LunaraApp(
                     containerColor = LunaraColors.MoonCream,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
-                        NavigationBar(containerColor = LunaraColors.SurfaceWhite) {
+                        NavigationBar(
+                            containerColor = LunaraColors.SurfaceWhite,
+                            tonalElevation = 0.dp
+                        ) {
                             LunaraTab.entries.forEach { tab ->
                                 NavigationBarItem(
                                     selected = activeTab == tab,
-                                    onClick = { activeTab = tab },
+                                    onClick = {
+                                        if (activeTab != tab) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            activeTab = tab
+                                        }
+                                    },
                                     icon = {
                                         Icon(imageVector = tab.icon, contentDescription = tab.label)
                                     },
@@ -241,17 +359,17 @@ fun LunaraApp(
                             targetState = activeTab,
                             transitionSpec = {
                                 val forward = targetState.ordinal >= initialState.ordinal
-                                val enterOffset: (Int) -> Int = { width ->
-                                    if (forward) width / 5 else -width / 5
-                                }
-                                val exitOffset: (Int) -> Int = { width ->
-                                    if (forward) -width / 5 else width / 5
-                                }
-                                (slideInHorizontally(animationSpec = tween(260), initialOffsetX = enterOffset) +
-                                    fadeIn(animationSpec = tween(260)))
+                                val enterOffset: (Int) -> Int = { if (forward) tabShiftPx else -tabShiftPx }
+                                val exitOffset: (Int) -> Int = { if (forward) -tabShiftPx else tabShiftPx }
+                                (slideInHorizontally(
+                                    animationSpec = LunaraMotion.offsetTween(LunaraMotion.StandardMs),
+                                    initialOffsetX = enterOffset
+                                ) + fadeIn(animationSpec = LunaraMotion.standardTween(LunaraMotion.StandardMs)))
                                     .togetherWith(
-                                        slideOutHorizontally(animationSpec = tween(220), targetOffsetX = exitOffset) +
-                                            fadeOut(animationSpec = tween(220))
+                                        slideOutHorizontally(
+                                            animationSpec = LunaraMotion.offsetTween(LunaraMotion.QuickMs),
+                                            targetOffsetX = exitOffset
+                                        ) + fadeOut(animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs))
                                     )
                                     .using(SizeTransform(clip = false))
                             },
@@ -267,6 +385,10 @@ fun LunaraApp(
                                     onDeletePeriod = viewModel::deletePeriod,
                                     onRefresh = viewModel::refreshOwnerData,
                                     onOpenSettings = { showSettings = true },
+                                    onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
+                                    onOpenInsights = { showInsights = true },
+                                    onOpenCalendar = { activeTab = LunaraTab.CALENDAR },
+                                    listState = todayListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
                                 )
 
@@ -275,7 +397,10 @@ fun LunaraApp(
                                     onCreatePeriodOnDate = { date -> creatingPeriodDateIso = date.toString() },
                                     onEditPeriod = { editingPeriod = it },
                                     onDeletePeriod = viewModel::deletePeriod,
+                                    onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
+                                    onOpenInsights = { showInsights = true },
                                     appPreferences = uiState.appPreferences,
+                                    listState = calendarListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
                                 )
 
@@ -297,7 +422,15 @@ fun LunaraApp(
                                     userProfile = uiState.userProfile,
                                     cosmicReading = uiState.cosmicReading,
                                     onSaveProfile = viewModel::saveProfile,
-                                    horoscopeLoading = uiState.horoscopeLoading
+                                    horoscopeLoading = uiState.horoscopeLoading,
+                                    wellnessFeed = uiState.wellnessFeed,
+                                    currentPhase = CycleForecastEngine.phaseForDate(
+                                        date = uiState.today,
+                                        periods = uiState.activePeriods,
+                                        forecast = uiState.forecast,
+                                        usualCycleLength = uiState.appPreferences.preferredCycleLength,
+                                        periodDurationDays = uiState.appPreferences.periodDurationDays
+                                    )
                                 )
                             }
                         }
@@ -328,6 +461,73 @@ fun LunaraApp(
                     )
                 }
 
+                val checkInDate = checkInDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                if (checkInDate != null) {
+                    val existingLog = uiState.activeDailyLogsByDate[checkInDate.toString()]
+                    DailyCheckInSheet(
+                        date = checkInDate,
+                        existingLog = existingLog,
+                        onDismiss = { checkInDateIso = null },
+                        onSave = { flow, pain, moodMask, symptomMask, customTags, note ->
+                            viewModel.upsertDailyLog(
+                                logDate = checkInDate.toString(),
+                                flow = flow,
+                                pain = pain,
+                                moodMask = moodMask,
+                                symptomMask = symptomMask,
+                                customTags = customTags,
+                                note = note,
+                                deleted = false
+                            )
+                            checkInDateIso = null
+                        },
+                        onClear = if (existingLog != null) {
+                            {
+                                viewModel.upsertDailyLog(
+                                    logDate = checkInDate.toString(),
+                                    flow = 0,
+                                    pain = 0,
+                                    moodMask = 0,
+                                    symptomMask = 0,
+                                    customTags = emptyList(),
+                                    note = null,
+                                    deleted = true
+                                )
+                                checkInDateIso = null
+                            }
+                        } else {
+                            null
+                        }
+                    )
+                }
+
+                if (showInsights) {
+                    val insightsReport = remember(
+                        uiState.periods,
+                        uiState.dailyLogs,
+                        uiState.forecast,
+                        uiState.onboarding,
+                        uiState.appPreferences,
+                        uiState.today
+                    ) {
+                        CycleInsightsEngine.compute(
+                            periods = uiState.periods,
+                            dailyLogs = uiState.dailyLogs,
+                            forecast = uiState.forecast,
+                            usualCycleLength = uiState.onboarding.usualCycleLength ?: uiState.appPreferences.preferredCycleLength,
+                            periodDurationDays = uiState.appPreferences.periodDurationDays,
+                            today = uiState.today,
+                            windowMonths = 12
+                        )
+                    }
+                    InsightsSheet(
+                        report = insightsReport,
+                        irregularMode = uiState.effectiveIrregularMode,
+                        onExportDoctorPdf = exportDoctorPdf,
+                        onDismiss = { showInsights = false }
+                    )
+                }
+
                 if (showSettings) {
                     SettingsSheet(
                         email = uiState.session?.email ?: "",
@@ -346,19 +546,98 @@ fun LunaraApp(
                         },
                         appPreferences = uiState.appPreferences,
                         onUpdatePreferences = viewModel::updatePreferences,
+                        irregularMode = uiState.effectiveIrregularMode,
+                        onToggleIrregularMode = viewModel::setIrregularMode,
+                        hasPinConfigured = uiState.hasPinConfigured,
+                        biometricsAvailable = biometricsAvailable,
+                        onSetPin = viewModel::setPin,
+                        onToggleAppLock = viewModel::setAppLockEnabled,
+                        onToggleBiometrics = viewModel::setBiometricsEnabled,
+                        onClearPin = viewModel::clearPin,
+                        onExportDoctorPdf = {
+                            showSettings = false
+                            exportDoctorPdf()
+                        },
                         onOpenCosmos = {
                             showSettings = false
                             activeTab = LunaraTab.COSMOS
+                        },
+                        onOpenFeedback = {
+                            showSettings = false
+                            val activity = context.findActivity()
+                            if (activity != null) {
+                                captureActivityScreenshot(activity) { shot ->
+                                    feedbackScreenshot = shot
+                                    viewModel.clearFeedbackError()
+                                    showFeedbackSheet = true
+                                }
+                            } else {
+                                feedbackScreenshot = null
+                                viewModel.clearFeedbackError()
+                                showFeedbackSheet = true
+                            }
+                        }
+                    )
+                }
+
+                if (showFeedbackSheet) {
+                    FeedbackSheet(
+                        screenshot = feedbackScreenshot,
+                        submitting = uiState.feedbackSubmitting,
+                        errorMessage = uiState.feedbackError,
+                        onDismiss = {
+                            showFeedbackSheet = false
+                            feedbackScreenshot = null
+                        },
+                        onSubmit = { category, message, includeScreenshot ->
+                            viewModel.submitFeedback(
+                                category = category,
+                                message = message,
+                                screenName = activeTab.name,
+                                screenshotJpegBytes = if (includeScreenshot) feedbackScreenshot?.jpegBytes else null,
+                                onSuccess = {
+                                    showFeedbackSheet = false
+                                    feedbackScreenshot = null
+                                }
+                            )
                         }
                     )
                 }
             }
         }
 
+        if (uiState.authStep == AuthStep.AUTHENTICATED && uiState.isAppLocked && !showSplash) {
+            AppLockScreen(
+                biometricsAvailable = biometricsAvailable,
+                biometricsEnabled = uiState.appPreferences.biometricsEnabled,
+                onVerifyPin = { pin ->
+                    biometricError = null
+                    viewModel.verifyPin(pin)
+                },
+                onRequestBiometrics = {
+                    val activity = context.findActivity()
+                    if (activity != null) {
+                        suppressNextAutoLock = true
+                        AppLockManager.promptBiometricUnlock(
+                            activity = activity,
+                            onSuccess = {
+                                biometricError = null
+                                viewModel.unlockWithBiometrics()
+                            },
+                            onError = { err ->
+                                biometricError = err
+                            }
+                        )
+                    }
+                },
+                biometricError = biometricError
+            )
+        }
+
         AnimatedVisibility(
             visible = showSplash,
-            enter = fadeIn(animationSpec = tween(250)),
-            exit = fadeOut(animationSpec = tween(600))
+            enter = fadeIn(animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs)),
+            exit = fadeOut(animationSpec = LunaraMotion.standardTween(LunaraMotion.GentleMs))
         ) {
             LunaraSplashOverlay()
         }

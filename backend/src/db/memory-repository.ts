@@ -4,22 +4,35 @@ import {
   filterCareProducts,
   isCarePeriodActive
 } from '../domain/care.js';
-import { compareLocalDates, rangesOverlap, type LocalDate } from '../domain/date.js';
+import {
+  addDays,
+  compareLocalDates,
+  formatDateInTimeZone,
+  rangesOverlap,
+  type LocalDate
+} from '../domain/date.js';
 import { computeForecast, FORECAST_MAX_STARTS, toPartnerForecast } from '../domain/forecast.js';
 import type {
   CarePreferences,
   CareProduct,
+  DailyLogRecord,
+  DailyLogUpsertInput,
+  DailyLogUpsertResult,
   DeletionRecord,
   OnboardingState,
+  OwnerBootstrapOptions,
   PeriodRecord,
   PeriodUpsertInput,
   PeriodUpsertResult,
+  ProfileSettingsUpdateInput,
+  ProfileSettingsUpdateResult,
   ShareRecord
 } from '../domain/types.js';
 import type {
   OnboardingCompleteResult,
   OwnerBootstrapResult,
   OwnerExportSnapshot,
+  OwnerSyncVersionResult,
   SharedCareReadResult,
   SharedReadResult,
   ShareCreateResult,
@@ -37,6 +50,8 @@ interface StoredProfile {
   ownerId: string;
   onboardingCompletedAt: string | null;
   usualCycleLength: number | null;
+  irregularMode: boolean;
+  syncVersion: number;
   timeZone: string;
 }
 
@@ -46,12 +61,50 @@ interface StoredProfile {
  */
 export class InMemoryTrackerRepository implements TrackerRepository {
   private readonly periods = new Map<string, PeriodRecord>();
+  private readonly dailyLogs = new Map<string, DailyLogRecord & { ownerId: string }>();
   private readonly shares = new Map<string, StoredShare>();
   private readonly deletions = new Map<string, DeletionRecord>();
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly carePreferences = new Map<string, string[]>();
   private readonly careProducts: CareProduct[] = DEFAULT_CARE_PRODUCTS.map((p) => ({ ...p }));
   private readonly ownerLocks = new Map<string, Promise<void>>();
+
+  private dailyLogKey(ownerId: string, logDate: LocalDate): string {
+    return `${ownerId}:${logDate}`;
+  }
+
+  private toDailyLogRecord(stored: DailyLogRecord & { ownerId: string }): DailyLogRecord {
+    return {
+      logDate: stored.logDate,
+      flow: stored.flow,
+      pain: stored.pain,
+      moodMask: stored.moodMask,
+      symptomMask: stored.symptomMask,
+      customTags: [...stored.customTags],
+      note: stored.note,
+      revision: stored.revision,
+      deleted: stored.deleted,
+      updatedAt: stored.updatedAt
+    };
+  }
+
+  private bumpSyncVersion(ownerId: string): number {
+    const existing = this.profiles.get(ownerId);
+    if (existing) {
+      existing.syncVersion += 1;
+      return existing.syncVersion;
+    }
+    const created: StoredProfile = {
+      ownerId,
+      onboardingCompletedAt: null,
+      usualCycleLength: null,
+      irregularMode: false,
+      syncVersion: 2,
+      timeZone: 'UTC'
+    };
+    this.profiles.set(ownerId, created);
+    return created.syncVersion;
+  }
 
   private async withOwnerLock<T>(ownerId: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.ownerLocks.get(ownerId) ?? Promise.resolve();
@@ -77,19 +130,41 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     return this.deletions.has(ownerId);
   }
 
-  async getOwnerBootstrap(ownerId: string): Promise<OwnerBootstrapResult> {
+  async getOwnerSyncVersion(ownerId: string): Promise<OwnerSyncVersionResult> {
+    if (this.deletions.has(ownerId)) {
+      return { status: 'deletion_pending' };
+    }
+    return {
+      status: 'ok',
+      syncVersion: this.profiles.get(ownerId)?.syncVersion ?? 1
+    };
+  }
+
+  async getOwnerBootstrap(
+    ownerId: string,
+    options?: OwnerBootstrapOptions
+  ): Promise<OwnerBootstrapResult> {
     if (this.deletions.has(ownerId)) {
       return { status: 'deletion_pending' };
     }
 
     const profile = this.profiles.get(ownerId);
+    const syncVersion = profile?.syncVersion ?? 1;
     const onboarding: OnboardingState = {
       completed: profile?.onboardingCompletedAt != null,
-      usualCycleLength: profile?.usualCycleLength ?? null
+      usualCycleLength: profile?.usualCycleLength ?? null,
+      irregularMode: profile?.irregularMode ?? false
     };
     const periods = Array.from(this.periods.values())
       .filter((p) => p.ownerId === ownerId)
-      .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn) || a.id.localeCompare(b.id));
+      .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn) || a.id.localeCompare(b.id))
+      .map((p) => ({ ...p }));
+    const dailyLogsSince =
+      options?.dailyLogsSince ?? addDays(formatDateInTimeZone(new Date(), 'UTC'), -180);
+    const dailyLogs = Array.from(this.dailyLogs.values())
+      .filter((d) => d.ownerId === ownerId && compareLocalDates(d.logDate, dailyLogsSince) >= 0)
+      .sort((a, b) => compareLocalDates(b.logDate, a.logDate))
+      .map((d) => this.toDailyLogRecord(d));
     const starts = periods
       .filter((p) => !p.deleted)
       .slice(0, FORECAST_MAX_STARTS)
@@ -115,13 +190,128 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     return {
       status: 'ok',
       data: {
+        syncVersion,
         onboarding,
         periods,
+        dailyLogs,
         forecast,
         carePreferences,
         shares
       }
     };
+  }
+
+  async updateProfileSettings(
+    input: ProfileSettingsUpdateInput
+  ): Promise<ProfileSettingsUpdateResult> {
+    return this.withOwnerLock(input.ownerId, async () => {
+      if (this.deletions.has(input.ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const existing = this.profiles.get(input.ownerId);
+      const nextSyncVersion = (existing?.syncVersion ?? 1) + 1;
+      const updated: StoredProfile = {
+        ownerId: input.ownerId,
+        onboardingCompletedAt: existing?.onboardingCompletedAt ?? null,
+        usualCycleLength:
+          input.usualCycleLength !== undefined
+            ? input.usualCycleLength
+            : (existing?.usualCycleLength ?? null),
+        irregularMode:
+          input.irregularMode !== undefined
+            ? input.irregularMode
+            : (existing?.irregularMode ?? false),
+        syncVersion: nextSyncVersion,
+        timeZone: input.timeZone ?? existing?.timeZone ?? 'UTC'
+      };
+      this.profiles.set(input.ownerId, updated);
+
+      return {
+        status: 'ok',
+        onboarding: {
+          completed: updated.onboardingCompletedAt != null,
+          usualCycleLength: updated.usualCycleLength,
+          irregularMode: updated.irregularMode
+        },
+        syncVersion: updated.syncVersion
+      };
+    });
+  }
+
+  async listOwnerDailyLogs(
+    ownerId: string,
+    range: { from: LocalDate; to: LocalDate }
+  ): Promise<{ status: 'ok'; dailyLogs: DailyLogRecord[] } | { status: 'deletion_pending' }> {
+    if (this.deletions.has(ownerId)) {
+      return { status: 'deletion_pending' };
+    }
+
+    const items = Array.from(this.dailyLogs.values())
+      .filter(
+        (d) =>
+          d.ownerId === ownerId &&
+          compareLocalDates(d.logDate, range.from) >= 0 &&
+          compareLocalDates(d.logDate, range.to) <= 0
+      )
+      .sort((a, b) => compareLocalDates(b.logDate, a.logDate))
+      .map((d) => this.toDailyLogRecord(d));
+
+    return { status: 'ok', dailyLogs: items };
+  }
+
+  async upsertDailyLog(input: DailyLogUpsertInput): Promise<DailyLogUpsertResult> {
+    return this.withOwnerLock(input.ownerId, async () => {
+      if (this.deletions.has(input.ownerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const key = this.dailyLogKey(input.ownerId, input.logDate);
+      const existing = this.dailyLogs.get(key);
+
+      if (!existing) {
+        if (input.expectedRevision !== 0) {
+          return { status: 'conflict', current: null };
+        }
+
+        const created: DailyLogRecord & { ownerId: string } = {
+          ownerId: input.ownerId,
+          logDate: input.logDate,
+          flow: input.flow,
+          pain: input.pain,
+          moodMask: input.moodMask,
+          symptomMask: input.symptomMask,
+          customTags: [...input.customTags],
+          note: input.note,
+          revision: 1,
+          deleted: input.deleted,
+          updatedAt: input.now.toISOString()
+        };
+        this.dailyLogs.set(key, created);
+        const syncVersion = this.bumpSyncVersion(input.ownerId);
+        return { status: 'created', dailyLog: this.toDailyLogRecord(created), syncVersion };
+      }
+
+      if (existing.revision !== input.expectedRevision) {
+        return { status: 'conflict', current: this.toDailyLogRecord(existing) };
+      }
+
+      const updated: DailyLogRecord & { ownerId: string } = {
+        ...existing,
+        flow: input.flow,
+        pain: input.pain,
+        moodMask: input.moodMask,
+        symptomMask: input.symptomMask,
+        customTags: [...input.customTags],
+        note: input.note,
+        deleted: input.deleted,
+        revision: existing.revision + 1,
+        updatedAt: input.now.toISOString()
+      };
+      this.dailyLogs.set(key, updated);
+      const syncVersion = this.bumpSyncVersion(input.ownerId);
+      return { status: 'updated', dailyLog: this.toDailyLogRecord(updated), syncVersion };
+    });
   }
 
   async getOnboarding(
@@ -136,7 +326,8 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       status: 'ok',
       onboarding: {
         completed: profile?.onboardingCompletedAt != null,
-        usualCycleLength: profile?.usualCycleLength ?? null
+        usualCycleLength: profile?.usualCycleLength ?? null,
+        irregularMode: profile?.irregularMode ?? false
       }
     };
   }
@@ -182,6 +373,8 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         ownerId: input.ownerId,
         onboardingCompletedAt: input.now.toISOString(),
         usualCycleLength: input.usualCycleLength,
+        irregularMode: existingProfile?.irregularMode ?? false,
+        syncVersion: (existingProfile?.syncVersion ?? 1) + 1,
         timeZone: input.timeZone ?? existingProfile?.timeZone ?? 'UTC'
       };
       this.profiles.set(input.ownerId, updatedProfile);
@@ -190,7 +383,8 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         status: 'completed',
         onboarding: {
           completed: true,
-          usualCycleLength: updatedProfile.usualCycleLength
+          usualCycleLength: updatedProfile.usualCycleLength,
+          irregularMode: updatedProfile.irregularMode
         }
       };
     });
@@ -277,6 +471,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       new Set(input.hiddenCategories.map((c) => c.trim().toLowerCase()).filter((c) => c.length > 0))
     );
     this.carePreferences.set(input.ownerId, normalized);
+    this.bumpSyncVersion(input.ownerId);
     return {
       status: 'ok',
       preferences: { hiddenCategories: [...normalized] }
@@ -312,6 +507,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
           deleted: input.deleted
         };
         this.periods.set(created.id, created);
+        this.bumpSyncVersion(input.ownerId);
         return { status: 'created', period: { ...created } };
       }
 
@@ -334,6 +530,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         revision: existing.revision + 1
       };
       this.periods.set(updated.id, updated);
+      this.bumpSyncVersion(input.ownerId);
       return { status: 'updated', period: { ...updated } };
     });
   }
@@ -379,6 +576,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       revokedAt: null
     };
     this.shares.set(stored.id, stored);
+    this.bumpSyncVersion(input.ownerId);
     return { status: 'created', share: this.stripDigest(stored) };
   }
 
@@ -431,6 +629,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     }
 
     target.partnerId = input.partnerId;
+    this.bumpSyncVersion(target.ownerId);
     return { status: 'redeemed', share: this.stripDigest(target) };
   }
 
@@ -453,6 +652,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     share.showWindow = input.showWindow;
     share.showCare = input.showCare;
     share.supportRequest = input.supportRequest;
+    this.bumpSyncVersion(input.ownerId);
     return { status: 'updated', share: this.stripDigest(share) };
   }
 
@@ -471,6 +671,7 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     }
 
     share.revokedAt = input.now.toISOString();
+    this.bumpSyncVersion(share.ownerId);
     return { status: 'revoked', id: share.id, revokedAt: share.revokedAt };
   }
 
@@ -579,8 +780,13 @@ export class InMemoryTrackerRepository implements TrackerRepository {
         })
         .map((p) => ({ ...p }));
 
+      const dailyLogs = Array.from(this.dailyLogs.values())
+        .filter((d) => d.ownerId === ownerId)
+        .sort((a, b) => compareLocalDates(b.logDate, a.logDate))
+        .map((d) => this.toDailyLogRecord(d));
+
       const usualCycleLength = this.profiles.get(ownerId)?.usualCycleLength ?? null;
-      const value = await exporter({ periods, usualCycleLength });
+      const value = await exporter({ periods, dailyLogs, usualCycleLength });
       return { status: 'ok', value };
     });
   }
@@ -611,6 +817,11 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     for (const [id, period] of this.periods) {
       if (period.ownerId === ownerId) {
         this.periods.delete(id);
+      }
+    }
+    for (const [key, log] of this.dailyLogs) {
+      if (log.ownerId === ownerId) {
+        this.dailyLogs.delete(key);
       }
     }
     for (const [id, share] of this.shares) {

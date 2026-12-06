@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.lunara.tracker.model.AppLockConfig
 import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.AuthSession
 import com.lunara.tracker.model.CachedHoroscope
@@ -97,6 +98,7 @@ class SessionStore(
     private val appPreferencesKey = stringPreferencesKey("encrypted_app_preferences_v1")
     private val userProfileKey = stringPreferencesKey("encrypted_user_profile_v1")
     private val cachedHoroscopeKey = stringPreferencesKey("encrypted_cached_horoscope_v1")
+    private val appLockConfigKey = stringPreferencesKey("encrypted_app_lock_v1")
 
     val sessionFlow: Flow<AuthSession?> = context.lunaraDataStore.data.map { prefs ->
         val raw = prefs[sessionKey] ?: return@map null
@@ -106,7 +108,14 @@ class SessionStore(
 
     val ownerCacheFlow: Flow<OwnerCacheState?> = context.lunaraDataStore.data.map { prefs ->
         val raw = prefs[ownerCacheKey] ?: return@map null
-        runCatching { json.decodeFromString<OwnerCacheState>(raw) }.getOrNull()
+        val payload = cipher.decrypt(raw) ?: raw
+        runCatching { json.decodeFromString<OwnerCacheState>(payload) }.getOrNull()
+    }
+
+    val appLockConfigFlow: Flow<AppLockConfig> = context.lunaraDataStore.data.map { prefs ->
+        val raw = prefs[appLockConfigKey] ?: return@map AppLockConfig()
+        val decrypted = cipher.decrypt(raw) ?: return@map AppLockConfig()
+        runCatching { json.decodeFromString<AppLockConfig>(decrypted) }.getOrDefault(AppLockConfig())
     }
 
     val appPreferencesFlow: Flow<AppPreferences> = context.lunaraDataStore.data.map { prefs ->
@@ -169,8 +178,25 @@ class SessionStore(
 
     suspend fun saveOwnerCache(cache: OwnerCacheState) {
         val serialized = json.encodeToString(OwnerCacheState.serializer(), cache)
+        val encrypted = cipher.encrypt(serialized)
         context.lunaraDataStore.edit { prefs ->
-            prefs[ownerCacheKey] = serialized
+            prefs[ownerCacheKey] = encrypted
+        }
+    }
+
+    suspend fun readAppLockConfig(): AppLockConfig = appLockConfigFlow.first()
+
+    suspend fun saveAppLockConfig(config: AppLockConfig) {
+        val serialized = json.encodeToString(AppLockConfig.serializer(), config)
+        val encrypted = cipher.encrypt(serialized)
+        context.lunaraDataStore.edit { prefs ->
+            prefs[appLockConfigKey] = encrypted
+        }
+    }
+
+    suspend fun clearAppLockConfig() {
+        context.lunaraDataStore.edit { prefs ->
+            prefs.remove(appLockConfigKey)
         }
     }
 
@@ -195,6 +221,7 @@ class SessionStore(
             prefs.remove(appPreferencesKey)
             prefs.remove(userProfileKey)
             prefs.remove(cachedHoroscopeKey)
+            prefs.remove(appLockConfigKey)
         }
     }
 }

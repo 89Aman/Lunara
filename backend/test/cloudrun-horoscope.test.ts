@@ -61,7 +61,8 @@ describe('Cloud Run optimization, Cache-Control headers, and /v1/horoscope', () 
       headers: { authorization: `Bearer ${token}` }
     });
     assert.equal(bootstrapRes.statusCode, 200);
-    assert.equal(bootstrapRes.headers['cache-control'], 'no-store');
+    assert.equal(bootstrapRes.headers['cache-control'], 'private, no-cache');
+    assert.ok(typeof bootstrapRes.headers.etag === 'string' && bootstrapRes.headers.etag.startsWith('W/"v'));
 
     const carePrefsRes = await ctx.app.inject({
       method: 'GET',

@@ -17,8 +17,117 @@ data class AuthSession(
 @Serializable
 data class OnboardingState(
     val completed: Boolean = false,
-    val usualCycleLength: Int? = null
+    val usualCycleLength: Int? = null,
+    val irregularMode: Boolean = false
 )
+
+enum class FlowLevel(val code: Int, val label: String) {
+    NONE(0, "None"),
+    SPOTTING(1, "Spotting"),
+    LIGHT(2, "Light"),
+    MEDIUM(3, "Medium"),
+    HEAVY(4, "Heavy");
+
+    companion object {
+        fun fromCode(code: Int): FlowLevel = entries.firstOrNull { it.code == code } ?: NONE
+    }
+}
+
+enum class PainLevel(val code: Int, val label: String) {
+    NONE(0, "None"),
+    MILD(1, "Mild"),
+    MODERATE(2, "Moderate"),
+    STRONG(3, "Strong"),
+    SEVERE(4, "Severe");
+
+    companion object {
+        fun fromCode(code: Int): PainLevel = entries.firstOrNull { it.code == code } ?: NONE
+    }
+}
+
+enum class MoodBit(val bit: Int, val label: String) {
+    CALM(0, "Calm"),
+    HAPPY(1, "Happy"),
+    SENSITIVE(2, "Sensitive"),
+    ANXIOUS(3, "Anxious"),
+    IRRITABLE(4, "Irritable"),
+    LOW_ENERGY(5, "Low Energy"),
+    SAD(6, "Sad"),
+    FOCUSED(7, "Focused");
+
+    val mask: Int get() = 1 shl bit
+
+    companion object {
+        fun encode(selected: Collection<MoodBit>): Int =
+            selected.fold(0) { acc, item -> acc or item.mask }
+
+        fun decode(mask: Int): List<MoodBit> =
+            entries.filter { (mask and it.mask) != 0 }
+    }
+}
+
+enum class SymptomBit(val bit: Int, val label: String) {
+    CRAMPS(0, "Cramps"),
+    HEADACHE(1, "Headache"),
+    BLOATING(2, "Bloating"),
+    FATIGUE(3, "Fatigue"),
+    BACK_PAIN(4, "Back Pain"),
+    BREAST_TENDERNESS(5, "Breast Tenderness"),
+    ACNE(6, "Acne"),
+    NAUSEA(7, "Nausea"),
+    CRAVINGS(8, "Cravings"),
+    INSOMNIA(9, "Insomnia"),
+    BRAIN_FOG(10, "Brain Fog"),
+    HOT_FLASHES(11, "Hot Flashes");
+
+    val mask: Int get() = 1 shl bit
+
+    companion object {
+        fun encode(selected: Collection<SymptomBit>): Int =
+            selected.fold(0) { acc, item -> acc or item.mask }
+
+        fun decode(mask: Int): List<SymptomBit> =
+            entries.filter { (mask and it.mask) != 0 }
+    }
+}
+
+@Serializable
+data class DailyLogRecord(
+    val logDate: String,
+    val flow: Int = 0,
+    val pain: Int = 0,
+    val moodMask: Int = 0,
+    val symptomMask: Int = 0,
+    val customTags: List<String> = emptyList(),
+    val note: String? = null,
+    val revision: Int = 0,
+    val deleted: Boolean = false,
+    val updatedAt: String? = null
+) {
+    val flowLevel: FlowLevel get() = FlowLevel.fromCode(flow)
+    val painLevel: PainLevel get() = PainLevel.fromCode(pain)
+    val moods: List<MoodBit> get() = MoodBit.decode(moodMask)
+    val symptoms: List<SymptomBit> get() = SymptomBit.decode(symptomMask)
+    val hasAnyData: Boolean
+        get() = !deleted && (
+            flow > 0 ||
+                pain > 0 ||
+                moodMask != 0 ||
+                symptomMask != 0 ||
+                customTags.isNotEmpty() ||
+                !note.isNullOrBlank()
+            )
+}
+
+@Serializable
+data class AppLockConfig(
+    val pinHash: String = "",
+    val saltBase64: String = "",
+    val iterations: Int = 120_000
+) {
+    val isConfigured: Boolean
+        get() = pinHash.isNotBlank() && saltBase64.isNotBlank()
+}
 
 @Serializable
 data class PeriodRecord(
@@ -120,16 +229,20 @@ data class ExportInfo(
 @Serializable
 data class OwnerCacheState(
     val userId: String = "",
+    val syncVersion: Long = 0L,
     val onboarding: OnboardingState = OnboardingState(),
     val periods: List<PeriodRecord> = emptyList(),
+    val dailyLogs: List<DailyLogRecord> = emptyList(),
     val forecast: OwnerForecast? = null,
     val carePreferences: CarePreferences = CarePreferences()
 )
 
 @Serializable
 data class OwnerBootstrap(
+    val syncVersion: Long = 0L,
     val onboarding: OnboardingState,
     val periods: List<PeriodRecord> = emptyList(),
+    val dailyLogs: List<DailyLogRecord> = emptyList(),
     val forecast: OwnerForecast,
     val carePreferences: CarePreferences = CarePreferences(),
     val shares: List<ShareRecord> = emptyList()
@@ -141,7 +254,49 @@ data class AppPreferences(
     val periodDurationDays: Int = 5,
     val showFertilityPhases: Boolean = true,
     val compactMode: Boolean = false,
-    val language: String = "English"
+    val language: String = "English",
+    val notificationsEnabled: Boolean = true,
+    val periodReminderEnabled: Boolean = true,
+    val dailyGreetingHour: Int = 9,
+    val launchChimeEnabled: Boolean = true,
+    val shakeToFeedbackEnabled: Boolean = true,
+    val irregularMode: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val biometricsEnabled: Boolean = false
+)
+
+@Serializable
+data class WellnessTip(
+    val id: String,
+    val phase: String,
+    val title: String,
+    val body: String,
+    val tag: String
+)
+
+@Serializable
+data class WellnessArticle(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val source: String,
+    val category: String,
+    val url: String
+)
+
+@Serializable
+data class WellnessFeed(
+    val tips: List<WellnessTip> = emptyList(),
+    val articles: List<WellnessArticle> = emptyList(),
+    val suggestions: List<String> = emptyList()
+)
+
+@Serializable
+data class FeedbackReceipt(
+    val id: String,
+    val bucket: String = "feedback",
+    val receivedAt: String = "",
+    val hasScreenshot: Boolean = false
 )
 
 @Serializable
