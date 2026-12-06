@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.AuthSession
+import com.lunara.tracker.model.CachedHoroscope
 import com.lunara.tracker.model.OwnerCacheState
 import com.lunara.tracker.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -95,6 +96,7 @@ class SessionStore(
     private val pkceVerifierKey = stringPreferencesKey("pkce_verifier_v1")
     private val appPreferencesKey = stringPreferencesKey("encrypted_app_preferences_v1")
     private val userProfileKey = stringPreferencesKey("encrypted_user_profile_v1")
+    private val cachedHoroscopeKey = stringPreferencesKey("encrypted_cached_horoscope_v1")
 
     val sessionFlow: Flow<AuthSession?> = context.lunaraDataStore.data.map { prefs ->
         val raw = prefs[sessionKey] ?: return@map null
@@ -119,6 +121,12 @@ class SessionStore(
         runCatching { json.decodeFromString<UserProfile>(decrypted) }.getOrDefault(UserProfile())
     }
 
+    val cachedHoroscopeFlow: Flow<CachedHoroscope?> = context.lunaraDataStore.data.map { prefs ->
+        val raw = prefs[cachedHoroscopeKey] ?: return@map null
+        val decrypted = cipher.decrypt(raw) ?: return@map null
+        runCatching { json.decodeFromString<CachedHoroscope>(decrypted) }.getOrNull()
+    }
+
     suspend fun readSession(): AuthSession? = sessionFlow.first()
 
     suspend fun readAppPreferences(): AppPreferences = appPreferencesFlow.first()
@@ -138,6 +146,16 @@ class SessionStore(
         val encrypted = cipher.encrypt(serialized)
         context.lunaraDataStore.edit { prefs ->
             prefs[userProfileKey] = encrypted
+        }
+    }
+
+    suspend fun readCachedHoroscope(): CachedHoroscope? = cachedHoroscopeFlow.first()
+
+    suspend fun saveCachedHoroscope(horoscope: CachedHoroscope) {
+        val serialized = json.encodeToString(CachedHoroscope.serializer(), horoscope)
+        val encrypted = cipher.encrypt(serialized)
+        context.lunaraDataStore.edit { prefs ->
+            prefs[cachedHoroscopeKey] = encrypted
         }
     }
 
@@ -176,6 +194,7 @@ class SessionStore(
             prefs.remove(pkceVerifierKey)
             prefs.remove(appPreferencesKey)
             prefs.remove(userProfileKey)
+            prefs.remove(cachedHoroscopeKey)
         }
     }
 }

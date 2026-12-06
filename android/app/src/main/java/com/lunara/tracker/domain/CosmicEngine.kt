@@ -28,6 +28,12 @@ data class PersonalType(
     val summary: String
 )
 
+data class PersonalityQuestion(
+    val id: Int,
+    val prompt: String,
+    val options: List<String>
+)
+
 data class CosmicReading(
     val zodiac: ZodiacSign?,
     val zodiacLabel: String,
@@ -128,6 +134,140 @@ object CosmicEngine {
     private val hindiColors = listOf("चाँदनी सिल्वर", "गहरा नीला", "सुनहरा अंबर", "कोमल गुलाबी")
     private val spanishColors = listOf("Plata Lunar", "Índigo Profundo", "Ámbar Cálido", "Rosa Suave")
 
+    val personalityQuestions: List<PersonalityQuestion> = listOf(
+        PersonalityQuestion(
+            id = 1,
+            prompt = "When a new week begins, what steadies you first?",
+            options = listOf(
+                "A clear, grounded routine",
+                "Checking in with loved ones",
+                "Quiet solitude to reflect",
+                "Setting a calm, protected boundary",
+                "Trying something fresh and curious"
+            )
+        ),
+        PersonalityQuestion(
+            id = 2,
+            prompt = "How do you usually process a strong emotion?",
+            options = listOf(
+                "Organize my space or plan next steps",
+                "Talk it through with someone warm",
+                "Feel it deeply and journal it out",
+                "Step back until my mind feels clear",
+                "Go for a walk and shift my scenery"
+            )
+        ),
+        PersonalityQuestion(
+            id = 3,
+            prompt = "Which evening atmosphere feels most restorative?",
+            options = listOf(
+                "Tidy room, warm tea, early sleep",
+                "Soft music and heartfelt conversation",
+                "Rainy window and deep reading",
+                "Dim candlelight and total quiet",
+                "Stargazing or sketching new ideas"
+            )
+        ),
+        PersonalityQuestion(
+            id = 4,
+            prompt = "In a close circle, people count on you for:",
+            options = listOf(
+                "Steady reliability and follow-through",
+                "Empathy and smoothing tension",
+                "Honest insight beneath the surface",
+                "Calm presence when things feel loud",
+                "Optimism and a fresh path forward"
+            )
+        ),
+        PersonalityQuestion(
+            id = 5,
+            prompt = "When energy dips, what helps you reset?",
+            options = listOf(
+                "Simplifying my to-do list",
+                "A comforting hug or voice note",
+                "Unplugged rest by the water or bath",
+                "Turning off notifications for the night",
+                "A small creative spark or playlist"
+            )
+        ),
+        PersonalityQuestion(
+            id = 6,
+            prompt = "Which cosmic symbol resonates most with you?",
+            options = listOf(
+                "Silver stone and steady earth",
+                "Golden crescent and gentle tide",
+                "Deep midnight ocean current",
+                "Still starlight in a clear sky",
+                "First amber light at dawn"
+            )
+        ),
+        q(7, "How do you prefer to start your morning?",
+            "Same calm routine, same order", "A kind message to someone I love",
+            "Slow and quiet, no talking yet", "A few minutes of stillness before the day",
+            "Something new, even a small change"),
+        q(8, "A plan suddenly changes. You usually:",
+            "Rebuild the plan step by step", "Check how everyone feels about it",
+            "Sense what the change really means", "Stay calm and wait for clarity",
+            "Enjoy the surprise and adapt"),
+        q(9, "Which space do you feel best in?",
+            "A neat, organized room", "A cozy room full of people I trust",
+            "A quiet spot near water", "A bright, empty, peaceful space",
+            "An open place with a wide view"),
+        q(10, "What do you notice first about a new person?",
+            "Whether they are reliable", "Their warmth and mood",
+            "What they leave unsaid", "How calm they feel to be around",
+            "Their curiosity and ideas"),
+        q(11, "How do you make a big decision?",
+            "List facts and pick the practical path", "Ask people I care about",
+            "Wait for a deep gut feeling", "Sleep on it until it feels clear",
+            "Try a small step and learn"),
+        q(12, "What kind of gift do you enjoy giving?",
+            "Something useful and long lasting", "Something handmade and personal",
+            "Something meaningful with a hidden story", "Something simple and peaceful",
+            "Something surprising and fun"),
+        q(13, "On a free weekend you would most likely:",
+            "Finish tasks and reset the home", "Meet close friends or family",
+            "Read, write, or wander alone", "Rest and protect my quiet time",
+            "Explore a place I have never been"),
+        q(14, "When you feel stressed, your body wants:",
+            "A steady routine and a full meal", "Comfort and a warm hug",
+            "Water, a bath, or the sea", "Silence and fresh air",
+            "Movement and a change of scene"),
+        q(15, "Which word describes your inner strength?",
+            "Steadiness", "Compassion", "Depth", "Calm", "Courage"),
+        q(16, "How do you handle a long to-do list?",
+            "Sort it and finish it in order", "Do what helps people first",
+            "Follow my energy and intuition", "Cut it down to what matters",
+            "Start with whatever excites me"),
+        q(17, "What do you value most in friendship?",
+            "Loyalty and consistency", "Emotional closeness",
+            "Honest and deep talks", "Peace and mutual space",
+            "Shared adventures and growth"),
+        q(18, "Which season matches your mood?",
+            "Early autumn, ordered and warm", "Spring evening, soft and gentle",
+            "Monsoon night, deep and moody", "Clear winter sky, still and bright",
+            "Sunrise in early summer, fresh and open"),
+        q(19, "How do you recover after a hard day?",
+            "Clean up and prepare for tomorrow", "Talk to someone who understands",
+            "Journal or sit with my thoughts", "Disconnect and rest in silence",
+            "Listen to music and let go"),
+        q(20, "What best describes your approach to change?",
+            "Slow, planned, and steady", "Gentle, with care for everyone",
+            "Intense, felt from within", "Quiet, and on my own terms",
+            "Eager, and open to what comes"),
+        q(21, "Which sky would you choose tonight?",
+            "Clear sky over solid ground", "Full golden moon",
+            "Dark sky above a night sea", "Soft silver stars",
+            "Pink and amber at first light"),
+        q(22, "How would a close friend describe you?",
+            "Dependable and grounded", "Warm and intuitive",
+            "Mysterious and perceptive", "Peaceful and wise",
+            "Curious and brave")
+    )
+
+    private fun q(id: Int, prompt: String, vararg options: String) =
+        PersonalityQuestion(id = id, prompt = prompt, options = options.toList())
+
     fun zodiacForBirthday(birthdayIso: String): ZodiacSign? {
         val date = runCatching { LocalDate.parse(birthdayIso.trim()) }.getOrNull() ?: return null
         val m = date.monthValue
@@ -148,8 +288,37 @@ object CosmicEngine {
         }
     }
 
+    fun evaluatePersonalityQuiz(
+        answers: List<Int>,
+        language: String = "English"
+    ): PersonalType {
+        val lang = Language.from(language)
+        if (answers.isEmpty()) {
+            return personalTypeFromSpec(archetypes[0], lang)
+        }
+        val scores = IntArray(archetypes.size)
+        answers.forEach { rawChoice ->
+            if (rawChoice >= 0) {
+                scores[rawChoice % archetypes.size] += 1
+            }
+        }
+        val bestIndex = scores.indices.maxByOrNull { scores[it] } ?: 0
+        return personalTypeFromSpec(archetypes[bestIndex], lang)
+    }
+
     fun personalTypeFor(profile: UserProfile): PersonalType {
         val lang = Language.from(profile.language)
+        val explicitTitle = profile.personalTypeTitle.trim()
+        if (explicitTitle.isNotEmpty()) {
+            val matched = archetypes.firstOrNull { it.title.equals(explicitTitle, ignoreCase = true) }
+            if (matched != null) {
+                return personalTypeFromSpec(matched, lang)
+            }
+        }
+        if (profile.quizAnswers.isNotEmpty()) {
+            return evaluatePersonalityQuiz(profile.quizAnswers, profile.language)
+        }
+
         val seedInput = listOf(
             profile.name.trim().lowercase(),
             profile.birthdayIso.trim(),
@@ -161,7 +330,10 @@ object CosmicEngine {
         } else {
             stableIndex(seedInput, archetypes.size)
         }
-        val spec = archetypes[index]
+        return personalTypeFromSpec(archetypes[index], lang)
+    }
+
+    private fun personalTypeFromSpec(spec: ArchetypeSpec, lang: Language): PersonalType {
         val summary = when (lang) {
             Language.ENGLISH -> spec.englishSummary
             Language.HINDI -> spec.hindiSummary
@@ -170,7 +342,11 @@ object CosmicEngine {
         return PersonalType(title = spec.title, summary = summary)
     }
 
-    fun readingFor(profile: UserProfile, date: LocalDate = LocalDate.now()): CosmicReading {
+    fun readingFor(
+        profile: UserProfile,
+        date: LocalDate = LocalDate.now(),
+        liveHoroscopeText: String? = null
+    ): CosmicReading {
         val lang = Language.from(profile.language)
         val zodiac = zodiacForBirthday(profile.birthdayIso)
         val personalType = personalTypeFor(profile)
@@ -180,10 +356,15 @@ object CosmicEngine {
         val focusIndex = stableIndex("$daySeed:focus", englishFocuses.size)
         val colorIndex = stableIndex("$daySeed:color", englishColors.size)
 
-        val dailyHoroscope = when (lang) {
-            Language.ENGLISH -> englishHoroscopes[horoscopeIndex]
-            Language.HINDI -> hindiHoroscopes[horoscopeIndex]
-            Language.SPANISH -> spanishHoroscopes[horoscopeIndex]
+        val liveText = liveHoroscopeText?.trim().orEmpty()
+        val dailyHoroscope = if (liveText.isNotEmpty()) {
+            liveText
+        } else {
+            when (lang) {
+                Language.ENGLISH -> englishHoroscopes[horoscopeIndex]
+                Language.HINDI -> hindiHoroscopes[horoscopeIndex]
+                Language.SPANISH -> spanishHoroscopes[horoscopeIndex]
+            }
         }
         val energyFocus = when (lang) {
             Language.ENGLISH -> englishFocuses[focusIndex]

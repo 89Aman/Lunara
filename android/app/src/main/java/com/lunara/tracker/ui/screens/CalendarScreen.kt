@@ -1,5 +1,9 @@
 package com.lunara.tracker.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +59,7 @@ import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.domain.CyclePhase
 import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.PeriodRecord
+import com.lunara.tracker.ui.components.CalendarSkeletonView
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
@@ -76,49 +81,59 @@ fun CalendarScreen(
     onEditPeriod: (PeriodRecord) -> Unit,
     onDeletePeriod: (PeriodRecord) -> Unit,
     modifier: Modifier = Modifier,
-    appPreferences: AppPreferences = AppPreferences()
+    appPreferences: AppPreferences = AppPreferences(),
+    isLoadingSkeleton: Boolean = false
 ) {
-    var displayedMonth by remember { mutableStateOf(YearMonth.from(uiState.today)) }
-    var selectedDate by remember { mutableStateOf(uiState.today) }
+    Crossfade(
+        targetState = isLoadingSkeleton,
+        animationSpec = tween(durationMillis = 260),
+        modifier = modifier,
+        label = "calendar_skeleton_crossfade"
+    ) { showSkeleton ->
+        if (showSkeleton) {
+            CalendarSkeletonView()
+        } else {
+            var displayedMonth by remember { mutableStateOf(YearMonth.from(uiState.today)) }
+            var selectedDate by remember { mutableStateOf(uiState.today) }
 
-    val confirmedPeriods = uiState.activePeriods
-    val effectiveCycleLength = uiState.onboarding.usualCycleLength ?: appPreferences.preferredCycleLength
-    val effectiveDuration = appPreferences.periodDurationDays
+            val confirmedPeriods = uiState.activePeriods
+            val effectiveCycleLength = uiState.onboarding.usualCycleLength ?: appPreferences.preferredCycleLength
+            val effectiveDuration = appPreferences.periodDurationDays
 
-    val periodForDate = remember(confirmedPeriods, selectedDate) {
-        findPeriodContaining(confirmedPeriods, selectedDate)
-    }
+            val periodForDate = remember(confirmedPeriods, selectedDate) {
+                findPeriodContaining(confirmedPeriods, selectedDate)
+            }
 
-    val selectedRawPhase = remember(
-        selectedDate,
-        confirmedPeriods,
-        uiState.forecast,
-        effectiveCycleLength,
-        effectiveDuration
-    ) {
-        CycleForecastEngine.phaseForDate(
-            date = selectedDate,
-            periods = confirmedPeriods,
-            forecast = uiState.forecast,
-            usualCycleLength = effectiveCycleLength,
-            periodDurationDays = effectiveDuration
-        )
-    }
-    val selectedPhase = maskFertilityIfDisabled(selectedRawPhase, appPreferences.showFertilityPhases)
+            val selectedRawPhase = remember(
+                selectedDate,
+                confirmedPeriods,
+                uiState.forecast,
+                effectiveCycleLength,
+                effectiveDuration
+            ) {
+                CycleForecastEngine.phaseForDate(
+                    date = selectedDate,
+                    periods = confirmedPeriods,
+                    forecast = uiState.forecast,
+                    usualCycleLength = effectiveCycleLength,
+                    periodDurationDays = effectiveDuration
+                )
+            }
+            val selectedPhase = maskFertilityIfDisabled(selectedRawPhase, appPreferences.showFertilityPhases)
 
-    val daysInMonth = displayedMonth.lengthOfMonth()
-    val firstDayOffset = displayedMonth.atDay(1).dayOfWeek.value % 7
-    val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
-    val horizontalPad = if (appPreferences.compactMode) 14.dp else 20.dp
-    val verticalGap = if (appPreferences.compactMode) 12.dp else 16.dp
+            val daysInMonth = displayedMonth.lengthOfMonth()
+            val firstDayOffset = displayedMonth.atDay(1).dayOfWeek.value % 7
+            val totalCells = ((firstDayOffset + daysInMonth + 6) / 7) * 7
+            val horizontalPad = if (appPreferences.compactMode) 14.dp else 20.dp
+            val verticalGap = if (appPreferences.compactMode) 12.dp else 18.dp
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(LunaraColors.MoonCream),
-        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalGap),
-        verticalArrangement = Arrangement.spacedBy(verticalGap)
-    ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LunaraColors.MoonCream),
+                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalGap),
+                verticalArrangement = Arrangement.spacedBy(verticalGap)
+            ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -144,12 +159,12 @@ fun CalendarScreen(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(if (appPreferences.compactMode) 12.dp else 16.dp),
+                    modifier = Modifier.padding(if (appPreferences.compactMode) 14.dp else 18.dp),
                     verticalArrangement = Arrangement.spacedBy(if (appPreferences.compactMode) 8.dp else 12.dp)
                 ) {
                     Row(
@@ -281,6 +296,8 @@ fun CalendarScreen(
             )
         }
     }
+        }
+    }
 }
 
 @Composable
@@ -296,13 +313,15 @@ private fun SelectedDayInsightCard(
     val phaseBadge = phaseVisuals(phase)
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
-            modifier = Modifier.padding(if (compactMode) 14.dp else 18.dp),
+            modifier = Modifier.padding(if (compactMode) 16.dp else 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -404,7 +423,7 @@ private fun CalendarDayCell(
         }
     }
 
-    val bgColor = when (phase) {
+    val targetBgColor = when (phase) {
         CyclePhase.CONFIRMED_PERIOD -> LunaraColors.PeriodRose
         CyclePhase.PREDICTED_PERIOD -> LunaraColors.PredictedRoseTint
         CyclePhase.HIGH_PREGNANCY_CHANCE -> LunaraColors.CareSageTint
@@ -412,12 +431,22 @@ private fun CalendarDayCell(
         CyclePhase.LUTEAL -> LunaraColors.LunarGold.copy(alpha = 0.55f)
         CyclePhase.NONE -> if (isSelected) LunaraColors.IndigoTint else Color.Transparent
     }
-    val textColor = when {
+    val targetTextColor = when {
         phase == CyclePhase.CONFIRMED_PERIOD -> Color.White
         phase == CyclePhase.HIGH_PREGNANCY_CHANCE -> LunaraColors.CareSage
         isSelected -> LunaraColors.IndigoDeep
         else -> LunaraColors.InkPrimary
     }
+    val bgColor by animateColorAsState(
+        targetValue = targetBgColor,
+        animationSpec = tween(durationMillis = 180),
+        label = "day_cell_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = targetTextColor,
+        animationSpec = tween(durationMillis = 180),
+        label = "day_cell_text"
+    )
 
     Box(
         modifier = modifier

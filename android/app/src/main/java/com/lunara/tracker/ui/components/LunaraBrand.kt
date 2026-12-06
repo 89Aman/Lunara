@@ -40,7 +40,7 @@ fun LunaraCrescentMark(
     modifier: Modifier = Modifier,
     size: Dp = 96.dp,
     crescentColor: Color = LunaraColors.LunarGold,
-    starColor: Color = LunaraColors.StarGlow,
+    starColor: Color = LunaraColors.OutlineSoft,
     showGlow: Boolean = true
 ) {
     Canvas(modifier = modifier.size(size)) {
@@ -53,8 +53,8 @@ fun LunaraCrescentMark(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        crescentColor.copy(alpha = 0.22f),
-                        crescentColor.copy(alpha = 0.06f),
+                        crescentColor.copy(alpha = 0.18f),
+                        crescentColor.copy(alpha = 0.04f),
                         Color.Transparent
                     ),
                     center = center,
@@ -159,39 +159,39 @@ fun LunaraBrandHeader(
 }
 
 /**
- * Circular indigo badge with a LunarGold border, crescent + accent stars,
- * and a subtle animated glow/pulse for Auth and startup splash screens.
+ * Circular deep-indigo badge matching the launcher icon 1:1 (#14153d field,
+ * #f5e6c8 lunar gold crescent, #e1dff0 starlight), with a subtle animated glow.
  */
 @Composable
 fun LunaraRoundLogo(
     modifier: Modifier = Modifier,
     size: Dp = 96.dp,
     crescentColor: Color = LunaraColors.LunarGold,
-    starColor: Color = LunaraColors.StarGlow,
+    starColor: Color = LunaraColors.OutlineSoft,
     borderColor: Color = LunaraColors.LunarGold,
     animateGlow: Boolean = true
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "lunara_round_logo_pulse")
     val animatedGlowAlpha by pulseTransition.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.45f,
+        initialValue = 0.16f,
+        targetValue = 0.34f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "glow_alpha"
     )
     val animatedScale by pulseTransition.animateFloat(
-        initialValue = 0.985f,
-        targetValue = 1.025f,
+        initialValue = 0.99f,
+        targetValue = 1.02f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_scale"
     )
 
-    val glowAlpha = if (animateGlow) animatedGlowAlpha else 0.25f
+    val glowAlpha = if (animateGlow) animatedGlowAlpha else 0.2f
     val badgeScale = if (animateGlow) animatedScale else 1f
 
     Box(
@@ -203,7 +203,7 @@ fun LunaraRoundLogo(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         borderColor.copy(alpha = glowAlpha),
-                        starColor.copy(alpha = glowAlpha * 0.45f),
+                        starColor.copy(alpha = glowAlpha * 0.4f),
                         Color.Transparent
                     ),
                     center = center,
@@ -219,47 +219,20 @@ fun LunaraRoundLogo(
                 .size(size * 0.84f)
                 .scale(badgeScale)
                 .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            LunaraColors.IndigoMid,
-                            LunaraColors.IndigoNight,
-                            LunaraColors.IndigoDeep
-                        )
-                    )
-                )
+                .background(LunaraColors.IndigoDeep)
                 .border(
-                    width = 1.75.dp,
-                    color = borderColor.copy(alpha = 0.85f),
+                    width = 1.25.dp,
+                    color = borderColor.copy(alpha = 0.55f),
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center
         ) {
             LunaraCrescentMark(
-                size = size * 0.56f,
+                size = size * 0.66f,
                 crescentColor = crescentColor,
                 starColor = starColor,
                 showGlow = false
             )
-            Canvas(modifier = Modifier.size(size * 0.84f)) {
-                val w = this.size.width
-                val h = this.size.height
-                drawCircle(
-                    color = starColor.copy(alpha = 0.85f),
-                    radius = (w * 0.022f).coerceAtLeast(1.5f),
-                    center = Offset(w * 0.24f, h * 0.28f)
-                )
-                drawCircle(
-                    color = crescentColor.copy(alpha = 0.75f),
-                    radius = (w * 0.018f).coerceAtLeast(1.2f),
-                    center = Offset(w * 0.76f, h * 0.72f)
-                )
-                drawCircle(
-                    color = starColor.copy(alpha = 0.65f),
-                    radius = (w * 0.015f).coerceAtLeast(1.0f),
-                    center = Offset(w * 0.28f, h * 0.74f)
-                )
-            }
         }
     }
 }

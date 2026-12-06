@@ -199,8 +199,10 @@ fun LunaraApp(
                 OnboardingScreen(
                     submitting = uiState.onboardingSubmitting,
                     errorMessage = uiState.onboardingError,
-                    onComplete = viewModel::completeOnboarding,
-                    onSignOut = viewModel::signOut
+                    onCompleteOwner = viewModel::completeOnboardingOwner,
+                    onCompletePartner = viewModel::completeOnboardingPartner,
+                    onSignOut = viewModel::signOut,
+                    initialEmail = uiState.session?.email ?: ""
                 )
             }
 
@@ -264,7 +266,8 @@ fun LunaraApp(
                                     onEditPeriod = { editingPeriod = it },
                                     onDeletePeriod = viewModel::deletePeriod,
                                     onRefresh = viewModel::refreshOwnerData,
-                                    onOpenSettings = { showSettings = true }
+                                    onOpenSettings = { showSettings = true },
+                                    isLoadingSkeleton = uiState.initialSyncSkeleton
                                 )
 
                                 LunaraTab.CALENDAR -> CalendarScreen(
@@ -272,7 +275,8 @@ fun LunaraApp(
                                     onCreatePeriodOnDate = { date -> creatingPeriodDateIso = date.toString() },
                                     onEditPeriod = { editingPeriod = it },
                                     onDeletePeriod = viewModel::deletePeriod,
-                                    appPreferences = uiState.appPreferences
+                                    appPreferences = uiState.appPreferences,
+                                    isLoadingSkeleton = uiState.initialSyncSkeleton
                                 )
 
                                 LunaraTab.SHARING -> PartnerScreen(
@@ -292,7 +296,8 @@ fun LunaraApp(
                                 LunaraTab.COSMOS -> CosmosScreen(
                                     userProfile = uiState.userProfile,
                                     cosmicReading = uiState.cosmicReading,
-                                    onSaveProfile = viewModel::saveProfile
+                                    onSaveProfile = viewModel::saveProfile,
+                                    horoscopeLoading = uiState.horoscopeLoading
                                 )
                             }
                         }

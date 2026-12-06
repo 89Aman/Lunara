@@ -66,4 +66,54 @@ class CosmicEngineTest {
         assertTrue(hi.zodiacLabel.contains("वृषभ"))
         assertTrue(es.zodiacLabel.contains("Tauro"))
     }
+
+    @Test
+    fun personalityQuestionsHasTwentyTwoMcqQuestions() {
+        val questions = CosmicEngine.personalityQuestions
+        assertEquals(22, questions.size)
+        questions.forEachIndexed { index, q ->
+            assertEquals(index + 1, q.id)
+            assertTrue(q.prompt.isNotBlank())
+            assertEquals(5, q.options.size)
+            assertTrue(q.options.all { it.isNotBlank() })
+        }
+    }
+
+    @Test
+    fun evaluatePersonalityQuizReturnsExpectedArchetypes() {
+        val silver = CosmicEngine.evaluatePersonalityQuiz(listOf(0, 0, 0, 0, 0, 0))
+        assertEquals("Silver Earth Architect", silver.title)
+
+        val golden = CosmicEngine.evaluatePersonalityQuiz(listOf(1, 1, 1, 1, 0, 1))
+        assertEquals("Golden Lunar Weaver", golden.title)
+
+        val obsidian = CosmicEngine.evaluatePersonalityQuiz(listOf(2, 2, 2, 2, 2, 0))
+        assertEquals("Obsidian Tide Seer", obsidian.title)
+
+        val ivory = CosmicEngine.evaluatePersonalityQuiz(listOf(3, 3, 3, 3, 3, 3))
+        assertEquals("Ivory Starlight Keeper", ivory.title)
+
+        val amber = CosmicEngine.evaluatePersonalityQuiz(listOf(4, 4, 4, 4, 4, 4))
+        assertEquals("Amber Dawn Pathfinder", amber.title)
+
+        val emptyFallback = CosmicEngine.evaluatePersonalityQuiz(emptyList())
+        assertEquals("Silver Earth Architect", emptyFallback.title)
+    }
+
+    @Test
+    fun readingForPrefersLiveHoroscopeTextWhenProvided() {
+        val profile = UserProfile(
+            name = "Aria",
+            birthdayIso = "1996-08-15",
+            quizAnswers = listOf(1, 1, 1, 1, 1, 1),
+            language = "English"
+        )
+        val date = LocalDate.parse("2026-12-06")
+        val live = CosmicEngine.readingFor(profile, date, liveHoroscopeText = "  Fresh cosmic breeze today.  ")
+        val fallback = CosmicEngine.readingFor(profile, date, liveHoroscopeText = "   ")
+
+        assertEquals("Golden Lunar Weaver", live.personalType.title)
+        assertEquals("Fresh cosmic breeze today.", live.dailyHoroscope)
+        assertNotEquals("Fresh cosmic breeze today.", fallback.dailyHoroscope)
+    }
 }

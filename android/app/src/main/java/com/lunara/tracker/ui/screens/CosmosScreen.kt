@@ -36,6 +36,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.OutlinedButton
+import com.lunara.tracker.ui.components.HoroscopeSkeletonCard
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -54,8 +57,10 @@ fun CosmosScreen(
     userProfile: UserProfile,
     cosmicReading: CosmicReading,
     onSaveProfile: (UserProfile) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    horoscopeLoading: Boolean = false
 ) {
+    var quizOpen by rememberSaveable { mutableStateOf(false) }
     var name by remember(userProfile) { mutableStateOf(userProfile.name) }
     var birthdayIso by remember(userProfile) { mutableStateOf(userProfile.birthdayIso) }
     var birthLocation by remember(userProfile) { mutableStateOf(userProfile.birthLocation) }
@@ -112,7 +117,45 @@ fun CosmosScreen(
         }
 
         item {
-            DailyHoroscopeCard(cosmicReading = cosmicReading)
+            if (horoscopeLoading) {
+                HoroscopeSkeletonCard()
+            } else {
+                DailyHoroscopeCard(cosmicReading = cosmicReading)
+            }
+        }
+
+        item {
+            if (quizOpen) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite)
+                ) {
+                    PersonalityQuiz(
+                        language = userProfile.language,
+                        modifier = Modifier.padding(18.dp),
+                        finishLabel = "Save my type",
+                        onCancel = { quizOpen = false },
+                        onFinished = { answers, type ->
+                            onSaveProfile(
+                                userProfile.copy(personalTypeTitle = type.title, quizAnswers = answers)
+                            )
+                            quizOpen = false
+                        }
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { quizOpen = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp)
+                ) {
+                    Text(
+                        if (userProfile.quizAnswers.isEmpty()) "Take the personal type quiz" else "Retake the personal type quiz",
+                        color = LunaraColors.IndigoNight
+                    )
+                }
+            }
         }
 
         item {
@@ -242,7 +285,7 @@ fun CosmosScreen(
                     Button(
                         onClick = {
                             onSaveProfile(
-                                UserProfile(
+                                userProfile.copy(
                                     name = name.trim(),
                                     birthdayIso = trimmedBirthday,
                                     birthLocation = birthLocation.trim(),

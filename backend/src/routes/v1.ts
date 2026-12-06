@@ -8,6 +8,12 @@ import { computeForecast, FORECAST_MAX_STARTS } from '../domain/forecast.js';
 import type { RateLimiter } from '../middleware/rate-limit.js';
 import type { AuthAdminClient } from '../services/auth-admin.js';
 import { purgeSingleAccount } from '../services/cleanup.js';
+import {
+  createHoroscopeService,
+  ZODIAC_SIGNS,
+  type HoroscopeService,
+  type ZodiacSign
+} from '../services/horoscope.js';
 import type { StorageClient } from '../services/storage.js';
 
 declare module 'fastify' {
@@ -87,6 +93,16 @@ const shareRedeemBodySchema = z.object({
   token: z.string().trim().min(16).max(256)
 });
 
+const horoscopeQuerySchema = z.object({
+  sign: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((val): val is ZodiacSign => (ZODIAC_SIGNS as readonly string[]).includes(val), {
+      message: 'Must be a valid zodiac sign'
+    })
+});
+
 export interface V1RouteDependencies {
   repository: TrackerRepository;
   tokenVerifier: TokenVerifier;
@@ -97,6 +113,7 @@ export interface V1RouteDependencies {
   shareInviteTtlHours: number;
   exportTtlHours: number;
   freshAuthMaxAgeSeconds: number;
+  horoscopeService?: HoroscopeService;
   now?: () => Date;
 }
 
@@ -121,6 +138,8 @@ export async function registerV1Routes(
   deps: V1RouteDependencies
 ): Promise<void> {
   const nowFn = deps.now ?? (() => new Date());
+  const horoscopeService =
+    deps.horoscopeService ?? createHoroscopeService({ now: nowFn });
 
   app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
@@ -132,6 +151,27 @@ export async function registerV1Routes(
       }
       return sendError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
     }
+  });
+
+  // GET /v1/horoscope - Daily zodiac horoscope with in-memory UTC-day cache and graceful fallback.
+  app.get('/horoscope', async (request, reply) => {
+    const queryResult = horoscopeQuerySchema.safeParse(request.query);
+    if (!queryResult.success) {
+      reply.header('Cache-Control', 'no-store');
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid zodiac sign', {
+        issues: queryResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const horoscope = await horoscopeService.getDailyHoroscope(queryResult.data.sign);
+    reply.header(
+      'Cache-Control',
+      horoscope.source === 'fallback' ? 'no-store' : 'private, max-age=3600'
+    );
+    return reply.code(200).send({ horoscope });
   });
 
   // GET /v1/bootstrap - Batched single-transaction owner state sync.

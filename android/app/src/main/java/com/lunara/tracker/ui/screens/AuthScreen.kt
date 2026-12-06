@@ -1,6 +1,7 @@
 package com.lunara.tracker.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -116,10 +117,10 @@ fun AuthScreen(
                 Triple(0.52f, 0.08f, 2.1f)
             )
             stars.forEachIndexed { index, (xFrac, yFrac, radius) ->
-                val twinkle = 0.22f + 0.32f * ((sin(starPhase + index * 0.9f) + 1f) * 0.5f)
-                val yOffset = driftPhase * (if (index % 2 == 0) 4.dp.toPx() else -3.dp.toPx())
+                val twinkle = 0.16f + 0.24f * ((sin(starPhase + index * 0.9f) + 1f) * 0.5f)
+                val yOffset = driftPhase * (if (index % 2 == 0) 3.dp.toPx() else -2.5.dp.toPx())
                 val center = Offset(size.width * xFrac, size.height * yFrac + yOffset)
-                val color = if (index % 3 == 0) LunaraColors.LunarGold else LunaraColors.StarGlow
+                val color = if (index % 3 == 0) LunaraColors.LunarGold else LunaraColors.OutlineSoft
 
                 drawCircle(
                     color = color.copy(alpha = twinkle),
@@ -159,11 +160,11 @@ fun AuthScreen(
             LunaraRoundLogo(
                 size = 104.dp,
                 crescentColor = LunaraColors.LunarGold,
-                starColor = LunaraColors.StarGlow,
+                starColor = LunaraColors.OutlineSoft,
                 borderColor = LunaraColors.LunarGold,
                 animateGlow = true
             )
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(20.dp))
             LunaraWordmark(color = Color.White, large = true)
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -173,18 +174,18 @@ fun AuthScreen(
                     "Private cycle tracking, transparent estimates, and consent-based partner sharing."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = LunaraColors.StarGlow.copy(alpha = 0.9f),
+                color = LunaraColors.OutlineSoft.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(32.dp))
 
             AnimatedVisibility(
                 visible = cardVisible,
-                enter = fadeIn(animationSpec = tween(durationMillis = 450)) +
+                enter = fadeIn(animationSpec = tween(durationMillis = 480)) +
                     slideInVertically(
-                        initialOffsetY = { it / 6 },
+                        initialOffsetY = { it / 8 },
                         animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            dampingRatio = Spring.DampingRatioNoBouncy,
                             stiffness = Spring.StiffnessMediumLow
                         )
                     )
@@ -193,63 +194,73 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                    border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = BorderStroke(0.5.dp, LunaraColors.OutlineSoft.copy(alpha = 0.6f))
                 ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        if (authStep == AuthStep.RESTORING) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(color = LunaraColors.IndigoNight)
-                            }
-                        } else {
-                            Text(
-                                text = "Sign in to Lunara",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = LunaraColors.InkPrimary
-                            )
-                            Text(
-                                text = "Sign in with your Google account. An account is required for owners and partners.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = LunaraColors.InkSecondary
-                            )
-                            if (errorMessage != null) {
-                                Surface(
-                                    color = LunaraColors.PeriodRoseTint,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                    Crossfade(
+                        targetState = authStep == AuthStep.RESTORING,
+                        animationSpec = tween(durationMillis = 240),
+                        label = "auth_card_step"
+                    ) { restoring ->
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            if (restoring) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = errorMessage,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = LunaraColors.PeriodRose,
-                                        modifier = Modifier.padding(12.dp)
+                                    CircularProgressIndicator(
+                                        color = LunaraColors.IndigoNight,
+                                        strokeWidth = 2.5.dp
                                     )
                                 }
-                            }
-                            Button(
-                                onClick = onGoogleSignIn,
-                                enabled = !loading,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp),
-                                shape = RoundedCornerShape(25.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
-                            ) {
-                                if (loading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text("Continue with Google")
+                            } else {
+                                Text(
+                                    text = "Sign in to Lunara",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = LunaraColors.InkPrimary
+                                )
+                                Text(
+                                    text = "Sign in with your Google account. An account is required for owners and partners.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = LunaraColors.InkSecondary
+                                )
+                                if (errorMessage != null) {
+                                    Surface(
+                                        color = LunaraColors.PeriodRoseTint,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = errorMessage,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = LunaraColors.PeriodRose,
+                                            modifier = Modifier.padding(14.dp)
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onGoogleSignIn,
+                                    enabled = !loading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp),
+                                    shape = RoundedCornerShape(25.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+                                ) {
+                                    if (loading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Text("Continue with Google")
+                                    }
                                 }
                             }
                         }

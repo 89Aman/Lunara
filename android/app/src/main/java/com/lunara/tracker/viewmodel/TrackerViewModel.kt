@@ -8,6 +8,8 @@ import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.data.AccountDeleteStatus
 import com.lunara.tracker.data.ApiResult
 import com.lunara.tracker.data.AuthResult
+import com.lunara.tracker.data.HoroscopeClient
+import com.lunara.tracker.data.HoroscopeResult
 import com.lunara.tracker.data.LunaraApiClient
 import com.lunara.tracker.data.SessionStore
 import com.lunara.tracker.data.SupabaseAuthClient
@@ -16,6 +18,7 @@ import com.lunara.tracker.domain.CosmicReading
 import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.AuthSession
+import com.lunara.tracker.model.CachedHoroscope
 import com.lunara.tracker.model.CarePreferences
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.model.OnboardingState
@@ -81,7 +84,9 @@ data class TrackerUiState(
     val statusBanner: String? = null,
     val appPreferences: AppPreferences = AppPreferences(),
     val userProfile: UserProfile = UserProfile(),
-    val cosmicReading: CosmicReading = CosmicEngine.readingFor(UserProfile())
+    val cosmicReading: CosmicReading = CosmicEngine.readingFor(UserProfile()),
+    val horoscopeLoading: Boolean = false,
+    val initialSyncSkeleton: Boolean = false
 ) {
     val activePeriods: List<PeriodRecord>
         get() = periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
@@ -98,6 +103,8 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         supabaseAnonKey = BuildConfig.SUPABASE_ANON_KEY
     )
     private val apiClient = LunaraApiClient(apiBaseUrl = BuildConfig.API_BASE_URL)
+    private val horoscopeClient = HoroscopeClient()
+    private var liveHoroscope: CachedHoroscope? = null
 
     private val _uiState = MutableStateFlow(TrackerUiState())
     val uiState: StateFlow<TrackerUiState> = _uiState.asStateFlow()
@@ -119,7 +126,68 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     cosmicReading = CosmicEngine.readingFor(profile, today)
                 )
             }
+            refreshHoroscope()
         }
+    }
+
+    /** Loads today's horoscope from the encrypted cache, fetching live only when the cache is stale. */
+    fun refreshHoroscope() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val today = LocalDate.now()
+            val sign = CosmicEngine.zodiacForBirthday(state.userProfile.birthdayIso)?.displayName
+            if (sign == null) {
+                liveHoroscope = null
+                _uiState.update {
+                    it.copy(
+                        today = today,
+                        horoscopeLoading = false,
+                        cosmicReading = CosmicEngine.readingFor(it.userProfile, today)
+                    )
+                }
+                return@launch
+            }
+            val cached = sessionStore.readCachedHoroscope()
+                ?.takeIf { it.dateIso == today.toString() && it.sign.equals(sign, ignoreCase = true) }
+            if (cached != null) {
+                applyHoroscope(cached, today)
+                return@launch
+            }
+            _uiState.update { it.copy(horoscopeLoading = true) }
+            when (val res = horoscopeClient.fetchDailyHoroscope(sign)) {
+                is HoroscopeResult.Success -> {
+                    val fresh = CachedHoroscope(today.toString(), sign, res.data.horoscope)
+                    sessionStore.saveCachedHoroscope(fresh)
+                    applyHoroscope(fresh, today)
+                }
+                is HoroscopeResult.Fallback -> {
+                    liveHoroscope = null
+                    _uiState.update {
+                        it.copy(
+                            horoscopeLoading = false,
+                            cosmicReading = CosmicEngine.readingFor(it.userProfile, today)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyHoroscope(h: CachedHoroscope, today: LocalDate) {
+        liveHoroscope = h
+        _uiState.update {
+            it.copy(
+                today = today,
+                horoscopeLoading = false,
+                cosmicReading = CosmicEngine.readingFor(it.userProfile, today, h.text)
+            )
+        }
+    }
+
+    private fun currentLiveText(): String? {
+        val h = liveHoroscope ?: return null
+        val sign = CosmicEngine.zodiacForBirthday(_uiState.value.userProfile.birthdayIso)?.displayName
+        return h.text.takeIf { h.dateIso == LocalDate.now().toString() && h.sign.equals(sign, ignoreCase = true) }
     }
 
     fun handleIncomingUri(uri: Uri?) {
@@ -343,14 +411,17 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun refreshOwnerData() {
         viewModelScope.launch {
             val today = LocalDate.now()
+            val liveText = currentLiveText()
             _uiState.update {
                 it.copy(
                     syncLoading = true,
                     syncError = null,
                     today = today,
-                    cosmicReading = CosmicEngine.readingFor(it.userProfile, today)
+                    initialSyncSkeleton = !it.onboardingLoaded,
+                    cosmicReading = CosmicEngine.readingFor(it.userProfile, today, liveText)
                 )
             }
+            refreshHoroscope()
 
             when (val res = withValidToken { apiClient.getBootstrap(it) }) {
                 is ApiResult.Success -> {
@@ -365,27 +436,57 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                             forecast = data.forecast,
                             carePreferences = data.carePreferences,
                             shares = data.shares,
-                            deletionPending = false
+                            deletionPending = false,
+                            initialSyncSkeleton = false
                         )
                     }
                     persistOwnerCache()
                 }
                 is ApiResult.DeletionPending -> {
                     _uiState.update {
-                        it.copy(syncLoading = false, deletionPending = true, onboardingLoaded = true)
+                        it.copy(syncLoading = false, deletionPending = true, onboardingLoaded = true, initialSyncSkeleton = false)
                     }
                 }
                 is ApiResult.NetworkError -> {
-                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                    _uiState.update { it.copy(syncLoading = false, initialSyncSkeleton = false, syncError = res.message) }
                 }
                 is ApiResult.Error -> {
-                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                    _uiState.update { it.copy(syncLoading = false, initialSyncSkeleton = false, syncError = res.message) }
                 }
                 else -> {
-                    _uiState.update { it.copy(syncLoading = false) }
+                    _uiState.update { it.copy(syncLoading = false, initialSyncSkeleton = false) }
                 }
             }
         }
+    }
+
+    fun completeOnboardingOwner(profile: UserProfile, startDate: String?, usualCycleLength: Int?) {
+        saveProfile(profile.copy(role = "owner"), banner = null)
+        completeOnboarding(startDate, usualCycleLength)
+    }
+
+    fun completeOnboardingPartner(profile: UserProfile, inviteCodeOrLink: String) {
+        val token = extractTokenFromText(inviteCodeOrLink)
+        if (token.length < 16) {
+            _uiState.update { it.copy(onboardingError = "Paste a valid invite link or invite code.") }
+            return
+        }
+        saveProfile(profile.copy(role = "partner"), banner = null)
+        _uiState.update {
+            it.copy(
+                onboardingError = null,
+                onboarding = it.onboarding.copy(completed = true),
+                onboardingLoaded = true
+            )
+        }
+        redeemInviteToken(token)
+    }
+
+    fun saveQuizResult(personalTypeTitle: String, quizAnswers: List<Int>) {
+        saveProfile(
+            _uiState.value.userProfile.copy(personalTypeTitle = personalTypeTitle, quizAnswers = quizAnswers),
+            banner = "Personal type saved"
+        )
     }
 
     fun completeOnboarding(startDate: String?, usualCycleLength: Int?) {
@@ -872,7 +973,9 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun saveProfile(profile: UserProfile) {
+    fun saveProfile(profile: UserProfile) = saveProfile(profile, "Cosmic profile saved")
+
+    private fun saveProfile(profile: UserProfile, banner: String?) {
         viewModelScope.launch {
             val cleaned = profile.copy(
                 name = profile.name.trim(),
@@ -895,9 +998,10 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     userProfile = cleaned,
                     appPreferences = updatedPrefs,
                     cosmicReading = reading,
-                    statusBanner = "Cosmic profile saved"
+                    statusBanner = banner ?: it.statusBanner
                 )
             }
+            refreshHoroscope()
         }
     }
 
@@ -916,7 +1020,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 currentProfile
             }
-            val reading = CosmicEngine.readingFor(updatedProfile, _uiState.value.today)
+            val reading = CosmicEngine.readingFor(updatedProfile, _uiState.value.today, currentLiveText())
             _uiState.update {
                 it.copy(
                     appPreferences = clamped,

@@ -1,5 +1,9 @@
 package com.lunara.tracker.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.lunara.tracker.model.OwnerForecast
 import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.ui.components.LunaraBrandHeader
+import com.lunara.tracker.ui.components.TodaySkeletonView
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
@@ -67,18 +72,28 @@ fun TodayScreen(
     onDeletePeriod: (PeriodRecord) -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLoadingSkeleton: Boolean = false
 ) {
-    val openPeriod = uiState.openPeriod
-    val recentPeriods = uiState.activePeriods.take(6)
+    Crossfade(
+        targetState = isLoadingSkeleton,
+        animationSpec = tween(durationMillis = 260),
+        modifier = modifier,
+        label = "today_skeleton_crossfade"
+    ) { showSkeleton ->
+        if (showSkeleton) {
+            TodaySkeletonView()
+        } else {
+            val openPeriod = uiState.openPeriod
+            val recentPeriods = uiState.activePeriods.take(6)
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(LunaraColors.MoonCream),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LunaraColors.MoonCream),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -112,8 +127,8 @@ fun TodayScreen(
             }
         }
 
-        if (uiState.syncLoading) {
-            item {
+        item {
+            AnimatedVisibility(visible = uiState.syncLoading) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
                     color = LunaraColors.IndigoNight,
@@ -227,7 +242,7 @@ fun TodayScreen(
                         .height(48.dp),
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                    border = BorderStroke(1.dp, LunaraColors.IndigoNight)
+                    border = BorderStroke(1.dp, LunaraColors.IndigoNight.copy(alpha = 0.45f))
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
@@ -259,15 +274,15 @@ fun TodayScreen(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                    border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Text(
                         text = "No confirmed periods logged yet. Tap Log Period Start or Log Past Date to record one.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = LunaraColors.InkSecondary,
-                        modifier = Modifier.padding(18.dp)
+                        modifier = Modifier.padding(20.dp)
                     )
                 }
             }
@@ -281,6 +296,8 @@ fun TodayScreen(
             }
         }
     }
+        }
+    }
 }
 
 @Composable
@@ -290,9 +307,12 @@ private fun ForecastHeroCard(
     openPeriod: PeriodRecord?
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -408,14 +428,14 @@ private fun PeriodRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

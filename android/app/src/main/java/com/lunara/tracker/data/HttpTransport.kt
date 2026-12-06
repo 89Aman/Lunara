@@ -16,7 +16,8 @@ data class HttpRequest(
 
 data class HttpResponse(
     val statusCode: Int,
-    val body: String
+    val body: String,
+    val headers: Map<String, String> = emptyMap()
 )
 
 interface HttpTransport {
@@ -56,7 +57,14 @@ class UrlConnectionHttpTransport(
             } else {
                 ""
             }
-            HttpResponse(statusCode = code, body = text)
+            val responseHeaders = buildMap {
+                connection.headerFields.forEach { (key, values) ->
+                    if (key != null && !values.isNullOrEmpty()) {
+                        put(key, values.last())
+                    }
+                }
+            }
+            HttpResponse(statusCode = code, body = text, headers = responseHeaders)
         } finally {
             connection.disconnect()
         }

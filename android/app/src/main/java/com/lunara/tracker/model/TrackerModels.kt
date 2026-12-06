@@ -150,5 +150,15 @@ data class UserProfile(
     val birthdayIso: String = "",
     val birthLocation: String = "",
     val email: String = "",
-    val language: String = "English"
+    val language: String = "English",
+    val personalTypeTitle: String = "",
+    val quizAnswers: List<Int> = emptyList(),
+    val role: String = "owner"
+)
+
+@Serializable
+data class CachedHoroscope(
+    val dateIso: String,
+    val sign: String,
+    val text: String
 )

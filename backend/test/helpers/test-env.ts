@@ -4,6 +4,7 @@ import { buildApp } from '../../src/app.js';
 import { createSupabaseJwtVerifier } from '../../src/auth/jwt.js';
 import { InMemoryTrackerRepository } from '../../src/db/memory-repository.js';
 import { InMemoryAuthAdminClient } from '../../src/services/auth-admin.js';
+import type { HoroscopeService } from '../../src/services/horoscope.js';
 import { InMemoryStorageClient } from '../../src/services/storage.js';
 
 export const TEST_ISSUER = 'https://test-project.supabase.co/auth/v1';
@@ -49,6 +50,7 @@ export async function createTestContext(overrides?: {
   androidAppSha256CertFingerprints?: string[];
   inviteFallbackDownloadUrl?: string;
   appPublicName?: string;
+  horoscopeService?: HoroscopeService;
 }): Promise<TestContext> {
   const { privateKey, publicKey } = await generateKeyPair('ES256');
   const repository = new InMemoryTrackerRepository();
@@ -77,6 +79,7 @@ export async function createTestContext(overrides?: {
     androidAppSha256CertFingerprints: overrides?.androidAppSha256CertFingerprints ?? [],
     inviteFallbackDownloadUrl: overrides?.inviteFallbackDownloadUrl,
     appPublicName: overrides?.appPublicName ?? 'Stardust',
+    ...(overrides?.horoscopeService ? { horoscopeService: overrides.horoscopeService } : {}),
     now: () => currentNow
   };
   if (overrides?.loggerStream) {

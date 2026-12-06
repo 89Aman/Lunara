@@ -5,6 +5,7 @@ import { createLoggerOptions } from './logger.js';
 import { createSlidingWindowRateLimiter, type RateLimiter } from './middleware/rate-limit.js';
 import { registerV1Routes } from './routes/v1.js';
 import type { AuthAdminClient } from './services/auth-admin.js';
+import { createHoroscopeService, type HoroscopeService } from './services/horoscope.js';
 import type { StorageClient } from './services/storage.js';
 
 export interface BuildAppOptions {
@@ -27,6 +28,7 @@ export interface BuildAppOptions {
   androidAppSha256CertFingerprints?: string[];
   inviteFallbackDownloadUrl?: string | undefined;
   appPublicName?: string;
+  horoscopeService?: HoroscopeService;
   now?: () => Date;
 }
 
@@ -85,6 +87,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   app.get('/healthz', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
     return reply.code(200).send({ status: 'ok' });
   });
 
@@ -148,6 +151,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       now: nowMsFn
     });
 
+  const horoscopeService =
+    options.horoscopeService ?? createHoroscopeService({ now: nowDateFn });
+
   await app.register(
     async (v1App) => {
       await registerV1Routes(v1App, {
@@ -160,6 +166,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         shareInviteTtlHours: options.shareInviteTtlHours ?? 24,
         exportTtlHours: options.exportTtlHours ?? 24,
         freshAuthMaxAgeSeconds: options.freshAuthMaxAgeSeconds ?? 300,
+        horoscopeService,
         now: nowDateFn
       });
     },

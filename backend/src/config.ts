@@ -27,9 +27,9 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
   DATABASE_URL: z.string().min(1),
-  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
-  DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
-  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).default(5_000),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
+  DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10_000),
+  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).default(3_000),
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10_000),
 
   SUPABASE_URL: z.string().url(),
