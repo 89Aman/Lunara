@@ -35,7 +35,7 @@ export class OpenRouterProvider implements AiProvider {
 
   constructor(options: OpenRouterProviderOptions = {}) {
     this.apiKey = options.apiKey?.trim() || undefined;
-    this.model = options.model?.trim() || 'meta-llama/llama-3.3-70b-instruct:free';
+    this.model = options.model?.trim() || 'openrouter/free';
     this.enabled = options.enabled ?? true;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }

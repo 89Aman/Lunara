@@ -26,6 +26,7 @@ local.properties
 releases/
 
 # Local docs and setup files (kept locally, not in repo)
+docs/journey/
 APP-FLOWS.md
 IMPLEMENTATION.md
 PRD.md

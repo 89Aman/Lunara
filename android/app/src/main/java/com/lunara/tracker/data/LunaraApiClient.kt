@@ -27,11 +27,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.net.ConnectException
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.UnknownHostException
-import javax.net.ssl.SSLException
 
 sealed class ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>()
@@ -412,10 +409,12 @@ class LunaraApiClient(
         accessToken: String,
         message: String,
         sessionId: String? = null,
+        includeAccountContext: Boolean = true,
         cycleContext: LumiCycleContext? = null
     ): ApiResult<LumiChatResponse> {
         val payload = buildJsonObject {
             put("message", message)
+            put("includeAccountContext", includeAccountContext)
             if (sessionId != null) {
                 put("sessionId", sessionId)
             }
@@ -426,10 +425,18 @@ class LunaraApiClient(
                     cycleContext.delayedDays?.let { put("delayedDays", it) }
                     cycleContext.usualCycleLength?.let { put("usualCycleLength", it) }
                     cycleContext.irregularMode?.let { put("irregularMode", it) }
+                    cycleContext.personalType?.let { put("personalType", it) }
+                    cycleContext.zodiacSign?.let { put("zodiacSign", it) }
                 })
             }
         }.toString()
-        return executeJson("POST", "/v1/chat", accessToken, payload) { resp ->
+        return executeJson(
+            method = "POST",
+            path = "/v1/chat",
+            accessToken = accessToken,
+            body = payload,
+            readTimeoutMs = 30_000
+        ) { resp ->
             val dto = json.decodeFromString<ChatResponseDto>(resp)
             LumiChatResponse(
                 sessionId = dto.sessionId,
@@ -463,6 +470,7 @@ class LunaraApiClient(
         body: String?,
         extraHeaders: Map<String, String> = emptyMap(),
         parseDailyLogConflict: Boolean = false,
+        readTimeoutMs: Int? = null,
         parser: (String) -> T
     ): ApiResult<T> {
         val response = runCatching {
@@ -471,11 +479,20 @@ class LunaraApiClient(
                     method = method,
                     url = "$baseUrl$path",
                     headers = headers(accessToken) + extraHeaders,
-                    body = body
+                    body = body,
+                    readTimeoutMs = readTimeoutMs
                 )
             )
         }.getOrElse { err ->
-            return ApiResult.NetworkError(formatNetworkError(err, method, path))
+            val userMsg = formatNetworkError(err)
+            val detail = err.message?.take(120)?.takeIf { it.isNotBlank() }
+            val techMsg = if (detail != null) {
+                "$method $path failed (${err.javaClass.simpleName}: $detail)"
+            } else {
+                "$method $path failed (${err.javaClass.simpleName})"
+            }
+            LunaraErrorReporter.reportApiFailure(method, path, null, err.javaClass.simpleName, techMsg)
+            return ApiResult.NetworkError(userMsg)
         }
 
         if (response.statusCode == 304) {
@@ -483,12 +500,14 @@ class LunaraApiClient(
         }
 
         if (response.statusCode in 200..299) {
-            return runCatching { ApiResult.Success(parser(response.body)) }.getOrElse {
+            return runCatching { ApiResult.Success(parser(response.body)) }.getOrElse { parseErr ->
+                LunaraErrorReporter.reportException("api_parse", parseErr, mapOf("route" to path))
                 ApiResult.Error(response.statusCode, "PARSE_ERROR", "Unexpected response from server.")
             }
         }
 
         val (code, message) = parseError(response.body)
+        LunaraErrorReporter.reportApiFailure(method, path, response.statusCode, code, message)
         return when (response.statusCode) {
             401 -> ApiResult.Unauthorized(code, message)
             403 -> if (code == "ACCOUNT_DELETION_PENDING") {
@@ -517,26 +536,10 @@ class LunaraApiClient(
         }
     }
 
-    private fun formatNetworkError(err: Throwable, method: String, path: String): String {
-        val host = runCatching { URI(baseUrl).host }.getOrNull().orEmpty().ifBlank { baseUrl }
-        return when (err) {
-            is UnknownHostException ->
-                "Cannot reach server ($host). Check your internet connection or DNS."
-            is SocketTimeoutException ->
-                "Request timed out ($method $path). Please try again."
-            is ConnectException ->
-                "Connection refused by server ($host)."
-            is SSLException ->
-                "Secure connection failed (${err.javaClass.simpleName}). Check device date/time or network."
-            else -> {
-                val detail = err.message?.take(80)?.takeIf { it.isNotBlank() }
-                if (detail != null) {
-                    "Network unavailable (${err.javaClass.simpleName}: $detail)."
-                } else {
-                    "Network unavailable (${err.javaClass.simpleName}). Check your connection and try again."
-                }
-            }
-        }
+    private fun formatNetworkError(err: Throwable): String = when (err) {
+        is SocketTimeoutException -> "This took too long. Please try again."
+        is UnknownHostException -> "No internet connection. Check your signal and try again."
+        else -> "Could not connect right now. Please try again."
     }
 
     private fun parseError(body: String): Pair<String, String> {

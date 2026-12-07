@@ -301,7 +301,9 @@ data class LumiCycleContext(
     val cycleDay: Int? = null,
     val delayedDays: Int? = null,
     val usualCycleLength: Int? = null,
-    val irregularMode: Boolean? = null
+    val irregularMode: Boolean? = null,
+    val personalType: String? = null,
+    val zodiacSign: String? = null
 )
 
 @Serializable

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -82,6 +83,7 @@ import com.lunara.tracker.ui.components.MascotMood
 import com.lunara.tracker.ui.components.TodaySkeletonView
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.ui.theme.LunaraMotion
+import com.lunara.tracker.ui.theme.rememberLunaraLayout
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -127,40 +129,61 @@ fun TodayScreen(
             val openPeriod = uiState.openPeriod
             val recentPeriods = uiState.activePeriods.take(3)
             val todayLog = uiState.activeDailyLogsByDate[uiState.today.toString()]
-            val currentPhase = CycleForecastEngine.phaseForDate(
-                date = uiState.today,
-                periods = uiState.periods,
-                forecast = uiState.forecast,
-                usualCycleLength = uiState.onboarding.usualCycleLength
-                    ?: uiState.appPreferences.preferredCycleLength,
-                periodDurationDays = uiState.appPreferences.periodDurationDays
-            )
-            val cycleStage = CycleVisualStage.fromPhase(currentPhase)
-            val delayedDays = if (!uiState.effectiveIrregularMode) {
-                WellnessEngine.delayedPeriodDays(
-                    today = uiState.today,
+            val currentPhase = remember(
+                uiState.today,
+                uiState.periods,
+                uiState.forecast,
+                uiState.onboarding.usualCycleLength,
+                uiState.appPreferences.preferredCycleLength,
+                uiState.appPreferences.periodDurationDays
+            ) {
+                CycleForecastEngine.phaseForDate(
+                    date = uiState.today,
+                    periods = uiState.periods,
                     forecast = uiState.forecast,
-                    periods = uiState.periods
+                    usualCycleLength = uiState.onboarding.usualCycleLength
+                        ?: uiState.appPreferences.preferredCycleLength,
+                    periodDurationDays = uiState.appPreferences.periodDurationDays
                 )
-            } else {
-                null
             }
+            val cycleStage = remember(currentPhase) { CycleVisualStage.fromPhase(currentPhase) }
+            val delayedDays = remember(
+                uiState.effectiveIrregularMode,
+                uiState.today,
+                uiState.forecast,
+                uiState.periods
+            ) {
+                if (!uiState.effectiveIrregularMode) {
+                    WellnessEngine.delayedPeriodDays(
+                        today = uiState.today,
+                        forecast = uiState.forecast,
+                        periods = uiState.periods
+                    )
+                } else {
+                    null
+                }
+            }
+
+            val layout = rememberLunaraLayout()
 
             PullToRefreshBox(
                 isRefreshing = uiState.syncLoading,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(LunaraColors.MoonCream)
+                    .background(LunaraColors.MoonCream),
+                contentAlignment = Alignment.TopCenter
             ) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = layout.maxContentWidth),
                     contentPadding = PaddingValues(
-                        horizontal = LunaraMotion.ScreenHorizontalPadding,
-                        vertical = 18.dp
+                        horizontal = layout.horizontalPadding,
+                        vertical = layout.sectionSpacing
                     ),
-                    verticalArrangement = Arrangement.spacedBy(LunaraMotion.SectionSpacing)
+                    verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing)
                 ) {
                     item {
                         Row(
@@ -175,7 +198,8 @@ fun TodayScreen(
                                 LunaraMascot(
                                     mood = if (openPeriod != null) MascotMood.PERIOD_CARE else MascotMood.CALM,
                                     size = 48.dp,
-                                    cycleStage = cycleStage
+                                    cycleStage = cycleStage,
+                                    animated = false
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     LunaraBrandHeader()
@@ -749,7 +773,7 @@ private fun InsightsEntryRow(
                         color = LunaraColors.InkPrimary
                     )
                     Text(
-                        text = "On-device cycle patterns and 1-page summary",
+                        text = "Your cycle patterns and doctor summary",
                         style = MaterialTheme.typography.bodyMedium,
                         color = LunaraColors.InkSecondary
                     )
@@ -899,16 +923,8 @@ private fun ForecastHeroCard(
                     )
                 }
 
-                val basisText = when {
-                    forecast.observedIntervals == 0 ->
-                        "Basis: 1 confirmed start + ${forecast.medianIntervalDays}-day usual cycle length (no range yet)."
-                    forecast.observedIntervals in 1..2 ->
-                        "Basis: early estimate from ${forecast.observedIntervals} completed interval${if (forecast.observedIntervals == 1) "" else "s"} (${forecast.medianIntervalDays}-day median, no range yet)."
-                    else ->
-                        "Basis: ${forecast.medianIntervalDays}-day median across ${forecast.observedIntervals} completed intervals."
-                }
                 Text(
-                    text = "$basisText Planning estimate only.",
+                    text = "Based on your logged cycles. Planning estimate only.",
                     style = MaterialTheme.typography.labelMedium,
                     color = LunaraColors.StarGlow.copy(alpha = 0.85f)
                 )

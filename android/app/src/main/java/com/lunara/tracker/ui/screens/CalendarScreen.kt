@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -81,6 +82,7 @@ import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.ui.components.CalendarSkeletonView
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.ui.theme.LunaraMotion
+import com.lunara.tracker.ui.theme.rememberLunaraLayout
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
 import java.time.YearMonth
@@ -150,15 +152,46 @@ fun CalendarScreen(
                 )
             }
             val selectedPhase = maskFertilityIfDisabled(selectedRawPhase, appPreferences.showFertilityPhases)
+            val monthPhases = remember(
+                displayedMonth,
+                confirmedPeriods,
+                uiState.forecast,
+                effectiveCycleLength,
+                effectiveDuration
+            ) {
+                val days = displayedMonth.lengthOfMonth()
+                buildMap(days) {
+                    for (day in 1..days) {
+                        val date = displayedMonth.atDay(day)
+                        put(
+                            date,
+                            CycleForecastEngine.phaseForDate(
+                                date = date,
+                                periods = confirmedPeriods,
+                                forecast = uiState.forecast,
+                                usualCycleLength = effectiveCycleLength,
+                                periodDurationDays = effectiveDuration
+                            )
+                        )
+                    }
+                }
+            }
 
-            val horizontalPad = if (appPreferences.compactMode) 14.dp else LunaraMotion.ScreenHorizontalPadding
-            val verticalGap = if (appPreferences.compactMode) 12.dp else LunaraMotion.SectionSpacing
+            val layout = rememberLunaraLayout()
+            val horizontalPad = if (appPreferences.compactMode || layout.isCompact) 14.dp else layout.horizontalPadding
+            val verticalGap = if (appPreferences.compactMode || layout.isCompact) 12.dp else layout.sectionSpacing
 
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LunaraColors.MoonCream),
+                contentAlignment = Alignment.TopCenter
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(LunaraColors.MoonCream),
+                    .widthIn(max = layout.maxContentWidth),
                 contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalGap),
                 verticalArrangement = Arrangement.spacedBy(verticalGap)
             ) {
@@ -302,7 +335,7 @@ fun CalendarScreen(
                                             )
                                         } else {
                                             val date = month.atDay(dayNumber)
-                                            val rawPhase = CycleForecastEngine.phaseForDate(
+                                            val rawPhase = monthPhases[date] ?: CycleForecastEngine.phaseForDate(
                                                 date = date,
                                                 periods = confirmedPeriods,
                                                 forecast = uiState.forecast,
@@ -444,7 +477,8 @@ fun CalendarScreen(
                 }
             }
         }
-    }
+            }
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ import { InMemoryTrackerRepository } from '../src/db/memory-repository.js';
 import { ProviderManager } from '../src/ai/provider-manager.js';
 import { buildLumiSystemPrompt, checkMedicalRedFlags } from '../src/ai/safety.js';
 import { ChatSessionStore } from '../src/ai/session-store.js';
+import { GeminiProvider } from '../src/ai/providers/gemini.js';
 import {
   ProviderError,
   type AiProvider,
@@ -77,7 +78,7 @@ async function createAiTestApp(options?: {
       .sign(privateKey);
   }
 
-  return { app, mintToken };
+  return { app, mintToken, repository };
 }
 
 describe('AI backend: Lumi safety, ProviderManager, ChatSessionStore, and /v1/chat routes', () => {
@@ -107,7 +108,7 @@ describe('AI backend: Lumi safety, ProviderManager, ChatSessionStore, and /v1/ch
     assert.match(prompt, /one question at a time/i);
     assert.match(prompt, /never diagnose|do not diagnose/i);
     assert.match(prompt, /do not assume pregnancy|without assuming pregnancy/i);
-    assert.match(prompt, /delayed by 4 day/i);
+    assert.match(prompt, /daysLate=4/i);
   });
 
   it('detects urgent medical red flags independently of AI providers', () => {
@@ -128,14 +129,14 @@ describe('AI backend: Lumi safety, ProviderManager, ChatSessionStore, and /v1/ch
     assert.equal(normal.guidance, null);
   });
 
-  it('retries once on transient 429/5xx/timeout then fails over to next provider and tracks health + tokens', async () => {
+  it('retries once on transient 5xx/timeout then fails over to next provider and tracks health + tokens', async () => {
     let geminiCalls = 0;
     let openrouterCalls = 0;
 
     const gemini = makeMockProvider('gemini', async () => {
       geminiCalls += 1;
-      throw new ProviderError('gemini', 'RATE_LIMITED', '429 from Gemini', {
-        statusCode: 429,
+      throw new ProviderError('gemini', 'UPSTREAM_ERROR', '503 from Gemini', {
+        statusCode: 503,
         retryable: true
       });
     });
@@ -356,6 +357,180 @@ describe('AI backend: Lumi safety, ProviderManager, ChatSessionStore, and /v1/ch
       const joinedLogs = logLines.join('\n');
       assert.equal(joinedLogs.includes(secretUserPhrase), false);
       assert.equal(joinedLogs.includes('Would you like to share'), false);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('fast-fails 402/429 with zero retries and skips cooled-down providers on next request', async () => {
+    let nowMs = Date.parse('2026-12-07T10:00:00.000Z');
+    let geminiCalls = 0;
+    let openrouterCalls = 0;
+
+    const gemini = makeMockProvider('gemini', async () => {
+      geminiCalls += 1;
+      throw new ProviderError('gemini', 'RATE_LIMITED', 'Quota exhausted (402)', {
+        statusCode: 402,
+        retryable: true
+      });
+    });
+
+    const openrouter = makeMockProvider('openrouter', async () => {
+      openrouterCalls += 1;
+      return {
+        text: 'OpenRouter ready',
+        provider: 'openrouter',
+        model: 'openrouter/free',
+        latencyMs: 12
+      };
+    });
+
+    const manager = new ProviderManager({
+      providers: [gemini, openrouter],
+      providerOrder: ['gemini', 'openrouter'],
+      maxRetries: 1,
+      cooldownMs: 60_000,
+      timeoutMs: 2000,
+      now: () => new Date(nowMs)
+    });
+
+    const first = await manager.generate({
+      systemPrompt: 'You are Lumi.',
+      messages: [{ role: 'user', content: 'hi' }]
+    });
+    assert.equal(first.provider, 'openrouter');
+    assert.equal(geminiCalls, 1); // 0 retries on 402
+    assert.equal(openrouterCalls, 1);
+
+    // Next call within 60s cooldown skips gemini completely
+    nowMs += 10_000;
+    const second = await manager.generate({
+      systemPrompt: 'You are Lumi.',
+      messages: [{ role: 'user', content: 'hi again' }]
+    });
+    assert.equal(second.provider, 'openrouter');
+    assert.equal(geminiCalls, 1);
+    assert.equal(openrouterCalls, 2);
+  });
+
+  it('sends thinkingBudget: 0 and maxOutputTokens: 280 in GeminiProvider', async () => {
+    let capturedBody: { generationConfig?: Record<string, unknown> } = {};
+    const gemini = new GeminiProvider({
+      apiKey: 'test-key',
+      fetchImpl: (async (_url, init) => {
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          generationConfig?: Record<string, unknown>;
+        };
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Fast reply' }] }, finishReason: 'STOP' }]
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }) as typeof fetch
+    });
+
+    const res = await gemini.generate(
+      {
+        systemPrompt: 'You are Lumi.',
+        messages: [{ role: 'user', content: 'Why is my period late?' }]
+      },
+      new AbortController().signal
+    );
+
+    assert.equal(res.text, 'Fast reply');
+    const genConfig = capturedBody.generationConfig ?? {};
+    assert.equal(genConfig.maxOutputTokens, 280);
+    assert.deepEqual(genConfig.thinkingConfig, { thinkingBudget: 0 });
+  });
+
+  it('hydrates strictly the authenticated user cycle context when includeAccountContext is true', async () => {
+    let capturedSystemPrompt = '';
+    const gemini = makeMockProvider('gemini', async (req) => {
+      capturedSystemPrompt = req.systemPrompt;
+      return {
+        text: 'Personalized reply',
+        provider: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        latencyMs: 25
+      };
+    });
+
+    const manager = new ProviderManager({
+      providers: [gemini],
+      providerOrder: ['gemini'],
+      maxRetries: 0,
+      timeoutMs: 2000
+    });
+
+    const { app, mintToken, repository } = await createAiTestApp({
+      providerManager: manager,
+      now: () => new Date('2026-12-07T10:00:00.000Z')
+    });
+
+    try {
+      const userAToken = await mintToken('11111111-1111-4111-8111-111111111111');
+      const userBToken = await mintToken('22222222-2222-4222-8222-222222222222');
+
+      // Seed User A data
+      await repository.upsertPeriod({
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        ownerId: '11111111-1111-4111-8111-111111111111',
+        startsOn: '2026-11-05',
+        endsOn: '2026-11-09',
+        expectedRevision: 0,
+        deleted: false
+      });
+      await repository.updateProfileSettings({
+        ownerId: '11111111-1111-4111-8111-111111111111',
+        usualCycleLength: 28,
+        now: new Date('2026-12-07T10:00:00.000Z')
+      });
+      await repository.upsertDailyLog({
+        ownerId: '11111111-1111-4111-8111-111111111111',
+        logDate: '2026-12-06',
+        flow: 0,
+        pain: 2,
+        moodMask: 1,
+        symptomMask: 1,
+        customTags: ['cramps'],
+        note: 'PRIVATE_NOTE_NEVER_SEND',
+        expectedRevision: 0,
+        deleted: false,
+        now: new Date('2026-12-07T10:00:00.000Z')
+      });
+
+      // User A with includeAccountContext: true sees own data (never note)
+      const resA = await app.inject({
+        method: 'POST',
+        url: '/v1/chat',
+        headers: { authorization: `Bearer ${userAToken}` },
+        payload: {
+          message: 'Why is my period late?',
+          includeAccountContext: true,
+          cycleContext: { personalType: 'Moonlight Guardian', zodiacSign: 'Scorpio' }
+        }
+      });
+      assert.equal(resA.statusCode, 200);
+      assert.ok(capturedSystemPrompt.includes('daysLate=4'));
+      assert.ok(capturedSystemPrompt.includes('usualLength=28d'));
+      assert.ok(capturedSystemPrompt.includes('2026-12-06(f0/p2/cramps)'));
+      assert.ok(capturedSystemPrompt.includes('personalType=Moonlight Guardian'));
+      assert.equal(capturedSystemPrompt.includes('PRIVATE_NOTE_NEVER_SEND'), false);
+
+      // User B with includeAccountContext: true must NOT see User A's data
+      const resB = await app.inject({
+        method: 'POST',
+        url: '/v1/chat',
+        headers: { authorization: `Bearer ${userBToken}` },
+        payload: {
+          message: 'Why is my period late?',
+          includeAccountContext: true
+        }
+      });
+      assert.equal(resB.statusCode, 200);
+      assert.equal(capturedSystemPrompt.includes('daysLate=4'), false);
+      assert.equal(capturedSystemPrompt.includes('2026-12-06'), false);
     } finally {
       await app.close();
     }

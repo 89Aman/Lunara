@@ -20,6 +20,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.lunara.tracker.MainActivity
 import com.lunara.tracker.R
+import com.lunara.tracker.data.LunaraErrorReporter
 import com.lunara.tracker.data.SessionStore
 import com.lunara.tracker.domain.CycleForecastEngine
 import kotlinx.coroutines.flow.firstOrNull
@@ -126,6 +127,15 @@ class DailyGreetingWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        return try {
+            doWorkInternal()
+        } catch (err: Throwable) {
+            LunaraErrorReporter.reportException("daily_greeting_worker", err)
+            Result.failure()
+        }
+    }
+
+    private suspend fun doWorkInternal(): Result {
         val store = SessionStore(applicationContext)
         val prefs = store.readAppPreferences()
         if (!prefs.notificationsEnabled) {

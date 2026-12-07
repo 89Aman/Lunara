@@ -12,7 +12,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -77,7 +80,8 @@ fun LunaraMascot(
     size: Dp = 64.dp,
     showBadge: Boolean = true,
     modifier: Modifier = Modifier,
-    cycleStage: CycleVisualStage? = null
+    cycleStage: CycleVisualStage? = null,
+    animated: Boolean = true
 ) {
     val effectiveStage = cycleStage ?: if (mood == MascotMood.PERIOD_CARE) {
         CycleVisualStage.MENSTRUATION
@@ -159,36 +163,44 @@ fun LunaraMascot(
         label = "lumi_aura_alpha"
     )
 
-    val transition = rememberInfiniteTransition(label = "lumi_motion")
-    val floatPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "lumi_float"
-    )
-    val blinkCycle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "lumi_blink"
-    )
-    val glowPulse by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "lumi_glow"
-    )
+    val floatPhaseState: State<Float>
+    val blinkCycleState: State<Float>
+    val glowPulseState: State<Float>
+    if (animated) {
+        val transition = rememberInfiniteTransition(label = "lumi_motion")
+        floatPhaseState = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "lumi_float"
+        )
+        blinkCycleState = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "lumi_blink"
+        )
+        glowPulseState = transition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "lumi_glow"
+        )
+    } else {
+        floatPhaseState = remember { mutableFloatStateOf(0f) }
+        blinkCycleState = remember { mutableFloatStateOf(0f) }
+        glowPulseState = remember { mutableFloatStateOf(1f) }
+    }
 
-    val isBlinking = mood == MascotMood.SLEEPY || blinkCycle in 0.90f..0.95f
     val description = if (isPeriod) "Lumi mascot in red period care mode" else "Lumi mascot"
 
     Canvas(
@@ -196,6 +208,9 @@ fun LunaraMascot(
             .size(size)
             .semantics { contentDescription = description }
     ) {
+        val floatPhase = floatPhaseState.value
+        val glowPulse = glowPulseState.value
+        val isBlinking = mood == MascotMood.SLEEPY || blinkCycleState.value in 0.90f..0.95f
         val w = this.size.width
         val h = this.size.height
         val cx = w / 2f

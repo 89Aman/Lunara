@@ -21,3 +21,16 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Keep Sentry
+-keep class io.sentry.** { *; }
+-dontwarn io.sentry.**
+
+# Keep Coil
+-keep class coil.** { *; }
+-dontwarn coil.**
+
+# Keep Room & WorkManager database implementations instantiated via reflection
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.** { *; }
+-dontwarn androidx.work.**

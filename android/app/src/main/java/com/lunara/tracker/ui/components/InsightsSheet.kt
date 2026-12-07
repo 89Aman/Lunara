@@ -77,7 +77,7 @@ fun InsightsSheet(
                         color = LunaraColors.IndigoDeep
                     )
                     Text(
-                        text = "Computed 100% on-device • Last ${report.windowMonths} months",
+                        text = "Last ${report.windowMonths} months",
                         style = MaterialTheme.typography.labelMedium,
                         color = LunaraColors.InkSecondary
                     )
@@ -126,7 +126,7 @@ fun InsightsSheet(
                             modifier = Modifier.weight(1f)
                         )
                         InsightStatPill(
-                            label = "Median",
+                            label = "Typical",
                             value = report.medianCycleLengthDays?.let { "$it d" } ?: "—",
                             modifier = Modifier.weight(1f)
                         )

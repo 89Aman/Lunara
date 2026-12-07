@@ -34,7 +34,7 @@ export class OllamaProvider implements AiProvider {
     const trimmedUrl = options.baseUrl?.trim().replace(/\/+$/, '');
     this.apiKey = trimmedKey || undefined;
     this.baseUrl = trimmedUrl || (this.apiKey ? 'https://ollama.com' : undefined);
-    this.model = options.model?.trim() || 'llama3.2';
+    this.model = options.model?.trim() || 'glm-5.3-flash:cloud';
     // Disabled unless AI_OLLAMA_BASE_URL or AI_OLLAMA_API_KEY is explicitly configured.
     this.enabled = (options.enabled ?? true) && Boolean(this.baseUrl);
     this.fetchImpl = options.fetchImpl ?? fetch;

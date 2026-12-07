@@ -12,6 +12,7 @@ import com.lunara.tracker.data.AuthResult
 import com.lunara.tracker.data.HoroscopeClient
 import com.lunara.tracker.data.HoroscopeResult
 import com.lunara.tracker.data.LunaraApiClient
+import com.lunara.tracker.data.LunaraErrorReporter
 import com.lunara.tracker.data.SessionStore
 import com.lunara.tracker.data.SupabaseAuthClient
 import com.lunara.tracker.domain.CosmicEngine
@@ -34,12 +35,13 @@ import com.lunara.tracker.model.ShareRecord
 import com.lunara.tracker.model.SharedCare
 import com.lunara.tracker.model.SharedView
 import com.lunara.tracker.model.UserProfile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import android.os.Build
+import kotlinx.coroutines.withContext
 import com.lunara.tracker.domain.WellnessEngine
 import com.lunara.tracker.model.WellnessFeed
 import com.lunara.tracker.notifications.LunaraNotificationScheduler
@@ -109,7 +111,7 @@ data class TrackerUiState(
     val lumiSessionId: String? = null,
     val lumiLoading: Boolean = false,
     val lumiError: String? = null,
-    val lumiShareCycleContext: Boolean = false
+    val lumiShareCycleContext: Boolean = true
 ) {
     val activePeriods: List<PeriodRecord>
         get() = periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
@@ -1357,47 +1359,38 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         category: String,
         message: String,
         screenName: String?,
+        name: String?,
+        email: String?,
         screenshotJpegBytes: ByteArray?,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(feedbackSubmitting = true, feedbackError = null) }
-            val deviceInfo = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})"
-            val res = withValidToken { token ->
-                apiClient.submitFeedback(
-                    accessToken = token,
+            val sent = withContext(Dispatchers.IO) {
+                LunaraErrorReporter.submitUserFeedback(
                     category = category,
-                    message = message,
+                    comments = message,
                     screenName = screenName,
-                    appVersion = BuildConfig.VERSION_NAME,
-                    deviceInfo = deviceInfo,
+                    name = name,
+                    email = email,
                     screenshotJpegBytes = screenshotJpegBytes
                 )
             }
-            when (res) {
-                is ApiResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            feedbackSubmitting = false,
-                            feedbackError = null,
-                            statusBanner = "Thank you — feedback received!"
-                        )
-                    }
-                    onSuccess()
+            if (sent) {
+                _uiState.update {
+                    it.copy(
+                        feedbackSubmitting = false,
+                        feedbackError = null,
+                        statusBanner = "Thank you — feedback received!"
+                    )
                 }
-                is ApiResult.RateLimited -> {
-                    _uiState.update { it.copy(feedbackSubmitting = false, feedbackError = res.message) }
-                }
-                is ApiResult.NetworkError -> {
-                    _uiState.update { it.copy(feedbackSubmitting = false, feedbackError = res.message) }
-                }
-                is ApiResult.Error -> {
-                    _uiState.update { it.copy(feedbackSubmitting = false, feedbackError = res.message) }
-                }
-                else -> {
-                    _uiState.update {
-                        it.copy(feedbackSubmitting = false, feedbackError = "Could not send feedback right now.")
-                    }
+                onSuccess()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        feedbackSubmitting = false,
+                        feedbackError = "Could not send feedback right now."
+                    )
                 }
             }
         }
@@ -1478,6 +1471,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     accessToken = token,
                     message = prompt,
                     sessionId = state.lumiSessionId,
+                    includeAccountContext = state.lumiShareCycleContext,
                     cycleContext = cycleContext
                 )
             }
@@ -1538,7 +1532,11 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             cycleDay = cycleDay,
             delayedDays = state.lumiDelayedPeriodDays,
             usualCycleLength = usualLength,
-            irregularMode = state.effectiveIrregularMode
+            irregularMode = state.effectiveIrregularMode,
+            personalType = state.userProfile.personalTypeTitle.takeIf { it.isNotBlank() },
+            zodiacSign = state.cosmicReading.zodiac?.name?.lowercase()
+                ?.replaceFirstChar { it.uppercase() }
+                ?: state.cosmicReading.zodiacLabel.takeIf { it.isNotBlank() }
         )
     }
 

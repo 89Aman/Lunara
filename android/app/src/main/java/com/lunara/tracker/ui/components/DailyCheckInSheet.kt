@@ -437,7 +437,7 @@ fun DailyCheckInSheet(
                         OutlinedTextField(
                             value = note,
                             onValueChange = { if (it.length <= 500) note = it },
-                            placeholder = { Text("Encrypted on device. Never shared with partners.") },
+                            placeholder = { Text("Private note, just for you.") },
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth(),

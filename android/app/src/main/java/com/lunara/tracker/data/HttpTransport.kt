@@ -11,7 +11,8 @@ data class HttpRequest(
     val method: String,
     val url: String,
     val headers: Map<String, String> = emptyMap(),
-    val body: String? = null
+    val body: String? = null,
+    val readTimeoutMs: Int? = null
 )
 
 data class HttpResponse(
@@ -26,13 +27,13 @@ interface HttpTransport {
 
 class UrlConnectionHttpTransport(
     private val connectTimeoutMs: Int = 15_000,
-    private val readTimeoutMs: Int = 20_000
+    private val readTimeoutMs: Int = 15_000
 ) : HttpTransport {
     override suspend fun execute(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
         val connection = (URL(request.url).openConnection() as HttpURLConnection).apply {
             requestMethod = request.method
             connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
+            readTimeout = request.readTimeoutMs ?: readTimeoutMs
             useCaches = false
             doInput = true
             request.headers.forEach { (k, v) -> setRequestProperty(k, v) }

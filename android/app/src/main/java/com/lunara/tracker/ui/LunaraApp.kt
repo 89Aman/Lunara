@@ -21,7 +21,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.input.pointer.pointerInput
+import com.lunara.tracker.ui.components.LunaraMascot
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +50,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -115,6 +125,7 @@ import com.lunara.tracker.ui.screens.PartnerScreen
 import com.lunara.tracker.ui.screens.TodayScreen
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.ui.theme.LunaraMotion
+import com.lunara.tracker.ui.theme.rememberLunaraLayout
 import com.lunara.tracker.viewmodel.AuthStep
 import com.lunara.tracker.viewmodel.TrackerViewModel
 import java.time.LocalDate
@@ -122,11 +133,11 @@ import java.time.LocalDate
 private enum class LunaraTab(val label: String, val icon: ImageVector) {
     TODAY("Today", Icons.Outlined.WbTwilight),
     CALENDAR("Calendar", Icons.Outlined.CalendarMonth),
-    LUMI("Lumi", Icons.Outlined.NightsStay),
     SHARING("Sharing", Icons.Outlined.FavoriteBorder),
     COSMOS("Cosmos", Icons.Outlined.AutoAwesome)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LunaraApp(
     viewModel: TrackerViewModel
@@ -139,6 +150,7 @@ fun LunaraApp(
     var showInsights by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLegalDocs by rememberSaveable { mutableStateOf(false) }
+    var showLumiSheet by rememberSaveable { mutableStateOf(false) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
     var feedbackScreenshot by remember { mutableStateOf<CapturedScreenshot?>(null) }
@@ -335,17 +347,40 @@ fun LunaraApp(
             }
 
             else -> {
+                val currentPhase = remember(
+                    uiState.today,
+                    uiState.activePeriods,
+                    uiState.forecast,
+                    uiState.appPreferences.preferredCycleLength,
+                    uiState.appPreferences.periodDurationDays
+                ) {
+                    CycleForecastEngine.phaseForDate(
+                        date = uiState.today,
+                        periods = uiState.activePeriods,
+                        forecast = uiState.forecast,
+                        usualCycleLength = uiState.appPreferences.preferredCycleLength,
+                        periodDurationDays = uiState.appPreferences.periodDurationDays
+                    )
+                }
+                val lumiCycleStage = CycleVisualStage.fromPhase(currentPhase)
+
                 Scaffold(
                     containerColor = LunaraColors.MoonCream,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         LunaraPillBottomBar(
                             activeTab = activeTab,
+                            lumiOpen = showLumiSheet,
+                            cycleStage = lumiCycleStage,
                             onSelectTab = { tab ->
                                 if (activeTab != tab) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     activeTab = tab
                                 }
+                            },
+                            onOpenLumi = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showLumiSheet = true
                             }
                         )
                     }
@@ -375,21 +410,6 @@ fun LunaraApp(
                             },
                             label = "lunara_tab_transition"
                         ) { tab ->
-                            val currentPhase = remember(
-                                uiState.today,
-                                uiState.activePeriods,
-                                uiState.forecast,
-                                uiState.appPreferences.preferredCycleLength,
-                                uiState.appPreferences.periodDurationDays
-                            ) {
-                                CycleForecastEngine.phaseForDate(
-                                    date = uiState.today,
-                                    periods = uiState.activePeriods,
-                                    forecast = uiState.forecast,
-                                    usualCycleLength = uiState.appPreferences.preferredCycleLength,
-                                    periodDurationDays = uiState.appPreferences.periodDurationDays
-                                )
-                            }
                             when (tab) {
                                 LunaraTab.TODAY -> TodayScreen(
                                     uiState = uiState,
@@ -404,7 +424,7 @@ fun LunaraApp(
                                     onOpenInsights = { showInsights = true },
                                     onOpenCalendar = { activeTab = LunaraTab.CALENDAR },
                                     onTalkWithLumi = {
-                                        activeTab = LunaraTab.LUMI
+                                        showLumiSheet = true
                                         viewModel.openLumiWithDelayedPeriodPrompt()
                                     },
                                     listState = todayListState,
@@ -421,19 +441,6 @@ fun LunaraApp(
                                     appPreferences = uiState.appPreferences,
                                     listState = calendarListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
-                                )
-
-                                LunaraTab.LUMI -> LumiScreen(
-                                    messages = uiState.lumiMessages,
-                                    isLoading = uiState.lumiLoading,
-                                    errorMessage = uiState.lumiError,
-                                    shareCycleContext = uiState.lumiShareCycleContext,
-                                    delayedPeriodDays = uiState.lumiDelayedPeriodDays,
-                                    cycleStage = CycleVisualStage.fromPhase(currentPhase),
-                                    onSendMessage = viewModel::sendLumiMessage,
-                                    onRetry = viewModel::retryLastLumiMessage,
-                                    onNewChat = viewModel::startNewLumiChat,
-                                    onToggleShareCycleContext = viewModel::toggleLumiCycleContext
                                 )
 
                                 LunaraTab.SHARING -> PartnerScreen(
@@ -625,11 +632,13 @@ fun LunaraApp(
                             showFeedbackSheet = false
                             feedbackScreenshot = null
                         },
-                        onSubmit = { category, message, includeScreenshot ->
+                        onSubmit = { category, message, name, email, includeScreenshot ->
                             viewModel.submitFeedback(
                                 category = category,
                                 message = message,
                                 screenName = activeTab.name,
+                                name = name,
+                                email = email,
                                 screenshotJpegBytes = if (includeScreenshot) feedbackScreenshot?.jpegBytes else null,
                                 onSuccess = {
                                     showFeedbackSheet = false
@@ -638,6 +647,30 @@ fun LunaraApp(
                             )
                         }
                     )
+                }
+
+                if (showLumiSheet) {
+                    val lumiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                    ModalBottomSheet(
+                        onDismissRequest = { showLumiSheet = false },
+                        sheetState = lumiSheetState,
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        containerColor = LunaraColors.MoonCream
+                    ) {
+                        LumiScreen(
+                            messages = uiState.lumiMessages,
+                            isLoading = uiState.lumiLoading,
+                            errorMessage = uiState.lumiError,
+                            shareCycleContext = uiState.lumiShareCycleContext,
+                            delayedPeriodDays = uiState.lumiDelayedPeriodDays,
+                            cycleStage = lumiCycleStage,
+                            onSendMessage = viewModel::sendLumiMessage,
+                            onRetry = viewModel::retryLastLumiMessage,
+                            onNewChat = viewModel::startNewLumiChat,
+                            onToggleShareCycleContext = viewModel::toggleLumiCycleContext,
+                            modifier = Modifier.fillMaxHeight(0.88f)
+                        )
+                    }
                 }
             }
         }
@@ -683,17 +716,36 @@ fun LunaraApp(
 @Composable
 private fun LunaraPillBottomBar(
     activeTab: LunaraTab,
-    onSelectTab: (LunaraTab) -> Unit
+    lumiOpen: Boolean,
+    cycleStage: CycleVisualStage,
+    onSelectTab: (LunaraTab) -> Unit,
+    onOpenLumi: () -> Unit
 ) {
+    val layout = rememberLunaraLayout()
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = layout.horizontalPadding, vertical = 8.dp)
+            .pointerInput(Unit) {
+                var draggedUp = false
+                detectVerticalDragGestures(
+                    onDragStart = { draggedUp = false },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (!draggedUp && dragAmount < -18f) {
+                            draggedUp = true
+                            onOpenLumi()
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = layout.maxBottomBarWidth),
+            shape = RoundedCornerShape(26.dp),
             color = LunaraColors.SurfaceWhite,
             border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
             shadowElevation = 6.dp,
@@ -702,57 +754,123 @@ private fun LunaraPillBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = if (layout.isCompact) 4.dp else 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LunaraTab.entries.forEach { tab ->
-                    val selected = activeTab == tab
-                    val pillColor by animateColorAsState(
-                        targetValue = if (selected) LunaraColors.IndigoTint else Color.Transparent,
-                        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
-                        label = "tab_pill_bg"
+                val leftTabs = listOf(LunaraTab.TODAY, LunaraTab.CALENDAR)
+                val rightTabs = listOf(LunaraTab.SHARING, LunaraTab.COSMOS)
+
+                leftTabs.forEach { tab ->
+                    ThinNavTabItem(
+                        tab = tab,
+                        selected = activeTab == tab && !lumiOpen,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f)
                     )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) LunaraColors.IndigoDeep else LunaraColors.InkMuted,
-                        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
-                        label = "tab_content_color"
+                }
+
+                // Spacer under the raised center Lumi medallion
+                Spacer(modifier = Modifier.size(width = if (layout.isCompact) 54.dp else 64.dp, height = 40.dp))
+
+                rightTabs.forEach { tab ->
+                    ThinNavTabItem(
+                        tab = tab,
+                        selected = activeTab == tab && !lumiOpen,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f)
                     )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(pillColor)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onSelectTab(tab) }
-                            )
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = contentColor,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = contentColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
         }
+
+        // Raised center Lumi companion medallion — tap or swipe up to slide open Lumi chat.
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .offset(y = (-14).dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpenLumi
+                )
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = LunaraColors.IndigoDeep,
+                border = BorderStroke(
+                    width = if (lumiOpen) 2.5.dp else 1.5.dp,
+                    color = LunaraColors.LunarGold
+                ),
+                shadowElevation = 10.dp,
+                modifier = Modifier.size(54.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    LunaraMascot(
+                        cycleStage = cycleStage,
+                        size = 44.dp,
+                        showBadge = false,
+                        animated = false
+                    )
+                }
+            }
+            Text(
+                text = "Lumi",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (lumiOpen) LunaraColors.IndigoDeep else LunaraColors.InkSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThinNavTabItem(
+    tab: LunaraTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) LunaraColors.IndigoTint else Color.Transparent,
+        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
+        label = "tab_pill_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) LunaraColors.IndigoDeep else LunaraColors.InkMuted,
+        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
+        label = "tab_content_color"
+    )
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(pillColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(horizontal = 4.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            imageVector = tab.icon,
+            contentDescription = tab.label,
+            tint = contentColor,
+            modifier = Modifier.size(19.dp)
+        )
+        Text(
+            text = tab.label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

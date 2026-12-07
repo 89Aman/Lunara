@@ -45,9 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.model.AppPreferences
-import io.sentry.Sentry
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.ui.theme.LunaraColors
 
@@ -312,7 +310,7 @@ fun SettingsSheet(
                         subtitle = if (hasPinConfigured) {
                             "Lock Lunara with your 4–6 digit PIN"
                         } else {
-                            "Set a 4–6 digit PIN stored encrypted on this device"
+                            "Set a 4–6 digit PIN to lock Lunara"
                         },
                         checked = appPreferences.appLockEnabled && hasPinConfigured,
                         onCheckedChange = { checked ->
@@ -326,7 +324,7 @@ fun SettingsSheet(
 
                     if (appPreferences.appLockEnabled && hasPinConfigured && biometricsAvailable) {
                         PreferenceToggleRow(
-                            title = "Unlock with biometrics / device credential",
+                            title = "Unlock with fingerprint or face",
                             subtitle = "Use fingerprint, face, or screen lock when available",
                             checked = appPreferences.biometricsEnabled,
                             onCheckedChange = onToggleBiometrics
@@ -428,22 +426,9 @@ fun SettingsSheet(
                 border = BorderStroke(1.dp, LunaraColors.IndigoNight)
             ) {
                 Text(
-                    text = if (exportLoading) "Creating JSON export..." else "Create 24-hour JSON export",
+                    text = if (exportLoading) "Preparing your data..." else "Download my data",
                     color = LunaraColors.IndigoNight
                 )
-            }
-
-            if (BuildConfig.DEBUG && BuildConfig.SENTRY_DSN.isNotBlank()) {
-                OutlinedButton(
-                    onClick = {
-                        Sentry.captureException(Exception("Lunara Sentry verification test"))
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
-                ) {
-                    Text("Send Sentry Test Event", color = LunaraColors.InkSecondary)
-                }
             }
 
             if (lastExport != null) {
@@ -457,14 +442,9 @@ fun SettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Private export ready (${lastExport.bucket})",
+                            text = "Your data file is ready for 24 hours.",
                             style = MaterialTheme.typography.labelLarge,
                             color = LunaraColors.CareSage
-                        )
-                        Text(
-                            text = "Path: ${lastExport.objectPath}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LunaraColors.InkPrimary
                         )
                         Text(
                             text = "Expires: ${lastExport.expiresAt}. Any downloaded copy stays under your control.",

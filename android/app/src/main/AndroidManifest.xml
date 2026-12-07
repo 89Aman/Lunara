@@ -13,6 +13,9 @@
         android:roundIcon="@drawable/ic_launcher_lumi_default"
         android:supportsRtl="true"
         android:theme="@style/Theme.Lunara">
+        <meta-data
+            android:name="io.sentry.auto-init"
+            android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

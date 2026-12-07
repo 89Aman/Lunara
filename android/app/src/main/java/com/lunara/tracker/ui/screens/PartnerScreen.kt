@@ -58,6 +58,9 @@ import com.lunara.tracker.model.CareProduct
 import com.lunara.tracker.model.PartnerForecast
 import com.lunara.tracker.model.ShareRecord
 import com.lunara.tracker.ui.theme.LunaraColors
+import com.lunara.tracker.ui.theme.rememberLunaraLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -103,34 +106,57 @@ fun PartnerScreen(
     val activeShares = uiState.shares.filter { it.isActive }
     val previewForecast = CycleForecastEngine.toPartnerForecast(uiState.forecast)
 
-    LazyColumn(
+    val layout = rememberLunaraLayout()
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(LunaraColors.MoonCream),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Sharing & Partner Care",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = LunaraColors.IndigoDeep
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = selectedMode == 0,
-                        onClick = { selectedMode = 0 },
-                        label = { Text("Share My Cycle") }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = layout.maxContentWidth),
+            contentPadding = PaddingValues(
+                horizontal = layout.horizontalPadding,
+                vertical = layout.sectionSpacing
+            ),
+            verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Sharing & Partner Care",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = LunaraColors.IndigoDeep
                     )
-                    FilterChip(
-                        selected = selectedMode == 1,
-                        onClick = { selectedMode = 1 },
-                        label = { Text("Partner Care View") }
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(
+                            selected = selectedMode == 0,
+                            onClick = { selectedMode = 0 },
+                            label = {
+                                Text(
+                                    text = "Share My Cycle",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = selectedMode == 1,
+                            onClick = { selectedMode = 1 },
+                            label = {
+                                Text(
+                                    text = "Partner Care View",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
                 }
             }
-        }
 
         if (selectedMode == 0) {
             item {
@@ -150,11 +176,6 @@ fun PartnerScreen(
                             text = "New 24-hour Invite",
                             style = MaterialTheme.typography.titleLarge,
                             color = LunaraColors.InkPrimary
-                        )
-                        Text(
-                            text = "All switches start off. Choose exactly what your partner may see.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LunaraColors.InkSecondary
                         )
 
                         ShareToggleRow(
@@ -294,7 +315,12 @@ fun PartnerScreen(
 
                         val inviteToken = uiState.lastCreatedInviteToken
                         if (inviteToken != null) {
-                            val inviteUrl = "https://${BuildConfig.APP_LINK_HOST}/invite?token=$inviteToken"
+                            val appLinkHost = BuildConfig.APP_LINK_HOST.trim()
+                            val inviteUrl = if (appLinkHost.isBlank() || appLinkHost.endsWith(".run.app", ignoreCase = true)) {
+                                "lunara://invite?token=$inviteToken"
+                            } else {
+                                "https://$appLinkHost/invite?token=$inviteToken"
+                            }
                             Surface(
                                 color = LunaraColors.IndigoTint,
                                 shape = RoundedCornerShape(14.dp),
@@ -330,7 +356,7 @@ fun PartnerScreen(
                                             Text("Copy Link")
                                         }
                                         Button(
-                                            onClick = { shareText(context, inviteUrl) },
+                                            onClick = { shareText(context, "Join me on Lunara: $inviteUrl") },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(20.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
@@ -471,7 +497,7 @@ fun PartnerScreen(
                             OutlinedTextField(
                                 value = inviteInput,
                                 onValueChange = { inviteInput = it },
-                                label = { Text("Paste invite link or token") },
+                                label = { Text("Paste invite link or code") },
                                 placeholder = { Text("https://.../invite?token=...") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -579,6 +605,7 @@ fun PartnerScreen(
                     }
                 }
             }
+        }
         }
     }
 }

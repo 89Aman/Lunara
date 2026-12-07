@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +59,7 @@ import com.lunara.tracker.model.UserProfile
 import com.lunara.tracker.ui.components.LunaraMascot
 import com.lunara.tracker.ui.components.MascotMood
 import com.lunara.tracker.ui.theme.LunaraColors
+import com.lunara.tracker.ui.theme.rememberLunaraLayout
 import java.time.LocalDate
 
 private val CosmosLanguages = listOf("English", "Hindi", "Spanish")
@@ -92,37 +94,42 @@ fun CosmosScreen(
         email.trim() != userProfile.email ||
         language != userProfile.language
 
-    LazyColumn(
+    val layout = rememberLunaraLayout()
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(LunaraColors.MoonCream),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = layout.maxContentWidth),
+            contentPadding = PaddingValues(
+                horizontal = layout.horizontalPadding,
+                vertical = layout.sectionSpacing
+            ),
+            verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Cosmos",
                         style = MaterialTheme.typography.headlineMedium,
                         color = LunaraColors.IndigoDeep
                     )
-                    Text(
-                        text = "Personal type, horoscope & women's wellness",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LunaraColors.InkSecondary
+                    LunaraMascot(
+                        mood = if (currentPhase == CyclePhase.CONFIRMED_PERIOD) MascotMood.PERIOD_CARE else MascotMood.HAPPY,
+                        size = 46.dp,
+                        animated = false
                     )
                 }
-                LunaraMascot(
-                    mood = if (currentPhase == CyclePhase.CONFIRMED_PERIOD) MascotMood.PERIOD_CARE else MascotMood.HAPPY,
-                    size = 52.dp
-                )
             }
-        }
 
         item {
             PersonalTypeCard(cosmicReading = cosmicReading)
@@ -335,6 +342,7 @@ fun CosmosScreen(
                 }
             }
         }
+    }
     }
 }
 

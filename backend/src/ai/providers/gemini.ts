@@ -36,7 +36,7 @@ export class GeminiProvider implements AiProvider {
 
   constructor(options: GeminiProviderOptions = {}) {
     this.apiKey = options.apiKey?.trim() || undefined;
-    this.model = options.model?.trim() || 'gemini-2.5-flash';
+    this.model = options.model?.trim() || 'gemini-3.5-flash-lite';
     this.enabled = options.enabled ?? true;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
@@ -69,7 +69,10 @@ export class GeminiProvider implements AiProvider {
       })),
       generationConfig: {
         temperature: request.temperature ?? 0.5,
-        maxOutputTokens: request.maxOutputTokens ?? 450
+        maxOutputTokens: request.maxOutputTokens ?? 280,
+        thinkingConfig: {
+          thinkingBudget: 0
+        }
       }
     };
 

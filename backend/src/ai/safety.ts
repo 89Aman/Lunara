@@ -74,29 +74,51 @@ export function buildLumiSystemPrompt(cycleContext?: CycleContext): string {
     '- Ask at most one question at a time so the user never feels overwhelmed.',
     '- Never diagnose conditions, never prescribe medications or dosages, and never claim to replace a clinician.',
     '- When cycles or periods are delayed or irregular, be sensitive without assuming pregnancy; acknowledge common factors like stress, sleep shifts, travel, illness, nutrition, or natural variation.',
-    '- If urgent symptoms appear (severe pelvic pain, heavy soaking bleeding, fainting, or high fever), clearly advise seeking prompt medical care.'
+    '- If urgent symptoms appear (severe pelvic pain, heavy soaking bleeding, fainting, or high fever), clearly advise seeking prompt medical care.',
+    '- When user cycle or check-in context is provided below, reference their actual numbers (e.g. days late, usual/median cycle length, recent logged flow/pain/symptoms) directly and warmly.'
   ];
 
   if (cycleContext) {
     const contextParts: string[] = [];
     if (cycleContext.phase) {
-      contextParts.push(`current phase: ${cycleContext.phase}`);
+      contextParts.push(`phase=${cycleContext.phase}`);
     }
     if (typeof cycleContext.cycleDay === 'number') {
-      contextParts.push(`cycle day: ${cycleContext.cycleDay}`);
+      contextParts.push(`cycleDay=${cycleContext.cycleDay}`);
+    }
+    if (typeof cycleContext.activePeriod === 'boolean') {
+      contextParts.push(`activePeriod=${cycleContext.activePeriod ? 'yes' : 'no'}`);
+    }
+    if (cycleContext.latestPeriodStart) {
+      contextParts.push(`latestStart=${cycleContext.latestPeriodStart}`);
+    }
+    if (cycleContext.predictedNextStart) {
+      contextParts.push(`predictedNext=${cycleContext.predictedNextStart}`);
     }
     if (typeof cycleContext.delayedDays === 'number' && cycleContext.delayedDays > 0) {
-      contextParts.push(`period delayed by ${cycleContext.delayedDays} day(s)`);
+      contextParts.push(`daysLate=${cycleContext.delayedDays}`);
     }
     if (typeof cycleContext.usualCycleLength === 'number') {
-      contextParts.push(`usual cycle length: ${cycleContext.usualCycleLength} days`);
+      contextParts.push(`usualLength=${cycleContext.usualCycleLength}d`);
+    }
+    if (typeof cycleContext.medianCycleLength === 'number') {
+      contextParts.push(`medianLength=${cycleContext.medianCycleLength}d`);
     }
     if (cycleContext.irregularMode) {
-      contextParts.push('irregular cycle mode enabled');
+      contextParts.push('irregularMode=on');
+    }
+    if (cycleContext.recentLogsSummary) {
+      contextParts.push(`recentLogs=[${cycleContext.recentLogsSummary}]`);
+    }
+    if (cycleContext.personalType) {
+      contextParts.push(`personalType=${cycleContext.personalType}`);
+    }
+    if (cycleContext.zodiacSign) {
+      contextParts.push(`zodiac=${cycleContext.zodiacSign}`);
     }
 
     if (contextParts.length > 0) {
-      lines.push(`Optional user-shared cycle context: ${contextParts.join('; ')}.`);
+      lines.push(`User context (private, strictly for this user): ${contextParts.join('; ')}.`);
     }
   }
 

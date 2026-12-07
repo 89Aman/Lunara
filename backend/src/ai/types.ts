@@ -14,6 +14,13 @@ export interface CycleContext {
   delayedDays?: number | undefined;
   usualCycleLength?: number | undefined;
   irregularMode?: boolean | undefined;
+  activePeriod?: boolean | undefined;
+  latestPeriodStart?: string | undefined;
+  predictedNextStart?: string | undefined;
+  medianCycleLength?: number | undefined;
+  recentLogsSummary?: string | undefined;
+  personalType?: string | undefined;
+  zodiacSign?: string | undefined;
 }
 
 export interface TokenUsage {
@@ -106,6 +113,7 @@ export interface AiHealthSnapshot {
 export type FetchLike = typeof fetch;
 
 const SAFETY_REFUSAL_RE = /\b(safety|blocked|prohibited|policy|content_filter|harmful)\b/i;
+const PROVIDER_CONFIG_OR_KEY_RE = /\b(api[_\s-]?key|permission|billing|quota|model\s+not\s+found|not\s+found|deprecated)\b/i;
 
 export async function performProviderJsonPost<T>(
   provider: ProviderName,
@@ -146,13 +154,13 @@ export async function performProviderJsonPost<T>(
         retryable: true
       });
     }
-    if (status === 429) {
-      throw new ProviderError(provider, 'RATE_LIMITED', `${provider} rate limited (${status})`, {
+    if (status === 402 || status === 429) {
+      throw new ProviderError(provider, 'RATE_LIMITED', `${provider} rate limited or quota exhausted (${status})`, {
         statusCode: status,
         retryable: true
       });
     }
-    if (status >= 500) {
+    if (status === 404 || status >= 500) {
       throw new ProviderError(provider, 'UPSTREAM_ERROR', `${provider} upstream error (${status})`, {
         statusCode: status,
         retryable: true
@@ -160,6 +168,12 @@ export async function performProviderJsonPost<T>(
     }
     if (status === 400 || status === 422) {
       const isSafety = SAFETY_REFUSAL_RE.test(errText);
+      if (!isSafety && PROVIDER_CONFIG_OR_KEY_RE.test(errText)) {
+        throw new ProviderError(provider, 'AUTH_ERROR', `${provider} configuration or key rejected (${status})`, {
+          statusCode: status,
+          retryable: true
+        });
+      }
       throw new ProviderError(
         provider,
         isSafety ? 'SAFETY_REFUSAL' : 'VALIDATION_ERROR',

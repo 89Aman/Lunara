@@ -59,12 +59,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lunara.tracker.model.LumiChatMessage
 import com.lunara.tracker.ui.components.CycleVisualStage
 import com.lunara.tracker.ui.components.LunaraMascot
 import com.lunara.tracker.ui.components.MascotMood
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.ui.theme.LunaraMotion
+import com.lunara.tracker.ui.theme.rememberLunaraLayout
 
 private val LumiStarterPrompts = listOf(
     "Why might my period be late?",
@@ -105,60 +107,68 @@ fun LumiScreen(
         }
     }
 
-    Column(
+    val layout = rememberLunaraLayout()
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(LunaraColors.MoonCream)
+            .background(LunaraColors.MoonCream),
+        contentAlignment = Alignment.TopCenter
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = layout.maxContentWidth)
+        ) {
         // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = LunaraMotion.ScreenHorizontalPadding, vertical = 14.dp),
+                .padding(horizontal = layout.horizontalPadding, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 LunaraMascot(
                     mood = MascotMood.CALM,
-                    size = 44.dp,
+                    size = 38.dp,
                     showBadge = false,
                     cycleStage = cycleStage
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Lumi",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = LunaraColors.InkPrimary
-                    )
-                    Text(
-                        text = "Your private wellness space",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LunaraColors.InkSecondary
-                    )
-                }
+                Text(
+                    text = "Lumi",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = LunaraColors.InkPrimary
+                )
             }
 
-            TextButton(
+            Surface(
                 onClick = onNewChat,
                 enabled = !isLoading,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                shape = RoundedCornerShape(15.dp),
+                color = LunaraColors.SurfaceWhite,
+                border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.AddComment,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = LunaraColors.IndigoNight
-                )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(
-                    text = "New chat",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = LunaraColors.IndigoNight
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AddComment,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = LunaraColors.IndigoNight
+                    )
+                    Text(
+                        text = "New chat",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = LunaraColors.IndigoNight
+                    )
+                }
             }
         }
 
@@ -166,7 +176,7 @@ fun LumiScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = LunaraMotion.ScreenHorizontalPadding),
+                .padding(horizontal = layout.horizontalPadding),
             shape = RoundedCornerShape(14.dp),
             color = LunaraColors.SurfaceWhite,
             border = LunaraMotion.CardBorder
@@ -174,31 +184,18 @@ fun LumiScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
+                Text(
+                    text = if (shareCycleContext) "Using your cycle & check-in data" else "Private chat (cycle data off)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LunaraColors.InkPrimary,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Share cycle phase",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = LunaraColors.InkPrimary
-                    )
-                    Text(
-                        text = if (shareCycleContext) {
-                            "Sharing current phase and cycle day only"
-                        } else {
-                            "Off by default — chats stay private without cycle data"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LunaraColors.InkSecondary
-                    )
-                }
+                        .padding(end = 10.dp)
+                )
                 Switch(
                     checked = shareCycleContext,
                     onCheckedChange = onToggleShareCycleContext,
@@ -218,24 +215,24 @@ fun LumiScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = LunaraMotion.ScreenHorizontalPadding)
-                    .padding(top = 10.dp),
+                    .padding(horizontal = layout.horizontalPadding)
+                    .padding(top = 8.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = LunaraColors.IndigoTint
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Info,
                         contentDescription = null,
                         tint = LunaraColors.IndigoDeep,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Your period is $days day${if (days == 1) "" else "s"} past your estimated start. Ask Lumi about common reasons or supportive next steps.",
+                        text = "Period is $days day${if (days == 1) "" else "s"} past estimate.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LunaraColors.IndigoDeep
                     )
@@ -427,6 +424,7 @@ fun LumiScreen(
                     modifier = Modifier.size(20.dp)
                 )
             }
+        }
         }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lunara.tracker.ui.theme.LunaraColors
 
@@ -46,11 +48,19 @@ fun FeedbackSheet(
     submitting: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onSubmit: (category: String, message: String, includeScreenshot: Boolean) -> Unit
+    onSubmit: (
+        category: String,
+        message: String,
+        name: String?,
+        email: String?,
+        includeScreenshot: Boolean
+    ) -> Unit
 ) {
     var category by rememberSaveable { mutableStateOf("bug") }
     var message by rememberSaveable { mutableStateOf("") }
-    var includeScreenshot by rememberSaveable(screenshot != null) { mutableStateOf(screenshot != null) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var includeScreenshot by rememberSaveable(screenshot) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = { if (!submitting) onDismiss() },
@@ -70,7 +80,7 @@ fun FeedbackSheet(
                 color = LunaraColors.InkPrimary
             )
             Text(
-                text = "Explain what happened so we can fix it quickly. Reports are stored privately.",
+                text = "Sending feedback is optional. Your comments and any name, email, or screenshot you include below are sent to Sentry so we can fix issues. Cycle dates and private health notes are never attached.",
                 style = MaterialTheme.typography.bodySmall,
                 color = LunaraColors.InkSecondary
             )
@@ -100,6 +110,27 @@ fun FeedbackSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(120) },
+                label = { Text("Name (optional)") },
+                placeholder = { Text("Leave blank to stay anonymous") },
+                singleLine = true,
+                enabled = !submitting,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it.take(200) },
+                label = { Text("Email (optional)") },
+                placeholder = { Text("Only if you want a follow-up") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                enabled = !submitting,
+                modifier = Modifier.fillMaxWidth()
+            )
+
             if (screenshot != null) {
                 Surface(
                     color = LunaraColors.SurfaceSubtle,
@@ -117,7 +148,7 @@ fun FeedbackSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Attach captured screenshot",
+                                text = "Include captured screenshot",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = LunaraColors.InkPrimary
                             )
@@ -127,17 +158,15 @@ fun FeedbackSheet(
                                 enabled = !submitting
                             )
                         }
-                        if (includeScreenshot) {
-                            Image(
-                                bitmap = screenshot.preview.asImageBitmap(),
-                                contentDescription = "Captured screen preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(150.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                        }
+                        Image(
+                            bitmap = screenshot.preview.asImageBitmap(),
+                            contentDescription = "Captured screen preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
                     }
                 }
             }
@@ -151,7 +180,15 @@ fun FeedbackSheet(
             }
 
             Button(
-                onClick = { onSubmit(category, message.trim(), includeScreenshot) },
+                onClick = {
+                    onSubmit(
+                        category,
+                        message.trim(),
+                        name.trim().ifBlank { null },
+                        email.trim().ifBlank { null },
+                        includeScreenshot
+                    )
+                },
                 enabled = !submitting && message.trim().length >= 3,
                 modifier = Modifier
                     .fillMaxWidth()

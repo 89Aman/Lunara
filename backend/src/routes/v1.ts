@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { AiUnavailableError, ProviderManager } from '../ai/provider-manager.js';
 import { buildLumiSystemPrompt, checkMedicalRedFlags, URGENT_MEDICAL_GUIDANCE } from '../ai/safety.js';
 import { ChatSessionStore } from '../ai/session-store.js';
-import { ProviderError } from '../ai/types.js';
+import { ProviderError, type CycleContext } from '../ai/types.js';
 import { AuthError, isFreshAuth, type AuthUser, type TokenVerifier } from '../auth/jwt.js';
 import { generateInviteToken, hashInviteToken } from '../auth/tokens.js';
 import type { TrackerRepository } from '../db/repository.js';
@@ -993,12 +993,20 @@ export async function registerV1Routes(
     cycleDay: z.number().int().min(1).max(120).optional(),
     delayedDays: z.number().int().min(0).max(180).optional(),
     usualCycleLength: z.number().int().min(15).max(90).optional(),
-    irregularMode: z.boolean().optional()
+    irregularMode: z.boolean().optional(),
+    activePeriod: z.boolean().optional(),
+    latestPeriodStart: localDateSchema.optional(),
+    predictedNextStart: localDateSchema.optional(),
+    medianCycleLength: z.number().int().min(15).max(90).optional(),
+    recentLogsSummary: z.string().trim().min(1).max(240).optional(),
+    personalType: z.string().trim().min(1).max(64).optional(),
+    zodiacSign: z.string().trim().min(1).max(32).optional()
   });
 
   const chatPostBodySchema = z.object({
     message: z.string().trim().min(1).max(2000),
     sessionId: z.string().uuid().optional(),
+    includeAccountContext: z.boolean().optional(),
     cycleContext: cycleContextSchema.optional()
   });
 
@@ -1022,7 +1030,12 @@ export async function registerV1Routes(
       });
     }
 
-    const { message, sessionId: requestedSessionId, cycleContext } = bodyResult.data;
+    const {
+      message,
+      sessionId: requestedSessionId,
+      includeAccountContext,
+      cycleContext
+    } = bodyResult.data;
     const session = requestedSessionId
       ? chatSessionStore.getSession(userId, requestedSessionId)
       : chatSessionStore.createSession(userId);
@@ -1039,7 +1052,72 @@ export async function registerV1Routes(
       });
     }
 
-    const systemPrompt = buildLumiSystemPrompt(cycleContext);
+    let resolvedContext: CycleContext | undefined;
+    if (includeAccountContext === false) {
+      resolvedContext = undefined;
+    } else {
+      resolvedContext = cycleContext ? { ...cycleContext } : undefined;
+      if (includeAccountContext === true) {
+        try {
+          const todayIso = formatDateInTimeZone(nowFn(), 'UTC');
+          const logsSince = addDays(todayIso, -7);
+          const bootstrap = await deps.repository.getOwnerBootstrap(userId, {
+            dailyLogsSince: logsSince
+          });
+          if (bootstrap.status === 'ok') {
+            const activePeriods = bootstrap.data.periods
+              .filter((p) => !p.deleted)
+              .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn));
+            const latest = activePeriods[0];
+            const isPeriodActive = latest
+              ? latest.endsOn === null || compareLocalDates(latest.endsOn, todayIso) >= 0
+              : false;
+            const forecast = bootstrap.data.forecast;
+            const serverCycleDay =
+              latest && diffDays(todayIso, latest.startsOn) + 1 >= 1 && diffDays(todayIso, latest.startsOn) + 1 <= 120
+                ? diffDays(todayIso, latest.startsOn) + 1
+                : undefined;
+            const serverDelayedDays =
+              forecast.status === 'ready' && !isPeriodActive
+                ? Math.max(0, diffDays(todayIso, forecast.predictedStartOn))
+                : undefined;
+            const recentLogs = bootstrap.data.dailyLogs
+              .filter((l) => !l.deleted)
+              .sort((a, b) => compareLocalDates(b.logDate, a.logDate))
+              .slice(0, 3)
+              .map((l) => {
+                const tags = l.customTags.slice(0, 3).join(',');
+                return `${l.logDate}(f${l.flow}/p${l.pain}${tags ? `/${tags}` : ''})`;
+              })
+              .join('; ')
+              .slice(0, 240);
+
+            resolvedContext = {
+              ...(resolvedContext ?? {}),
+              activePeriod: isPeriodActive,
+              ...(latest ? { latestPeriodStart: latest.startsOn } : {}),
+              ...(forecast.status === 'ready'
+                ? {
+                    predictedNextStart: forecast.predictedStartOn,
+                    medianCycleLength: forecast.medianIntervalDays
+                  }
+                : {}),
+              ...(serverCycleDay !== undefined ? { cycleDay: serverCycleDay } : {}),
+              ...(serverDelayedDays !== undefined ? { delayedDays: serverDelayedDays } : {}),
+              ...(bootstrap.data.onboarding.usualCycleLength !== null
+                ? { usualCycleLength: bootstrap.data.onboarding.usualCycleLength }
+                : {}),
+              irregularMode: bootstrap.data.onboarding.irregularMode,
+              ...(recentLogs ? { recentLogsSummary: recentLogs } : {})
+            };
+          }
+        } catch {
+          // Non-fatal: fall back to client-supplied cycleContext if repository hydration fails.
+        }
+      }
+    }
+
+    const systemPrompt = buildLumiSystemPrompt(resolvedContext);
     const history = chatSessionStore.toChatMessages(session);
 
     try {
