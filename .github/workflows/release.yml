@@ -21,10 +21,13 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       android: ${{ steps.filter.outputs.android }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --no-checkout "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git fetch --tags origin "${{ github.sha }}"
+          git checkout --detach "${{ github.sha }}"
 
       - name: Compute changed stacks
         id: filter
@@ -62,8 +65,13 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --no-checkout --filter=blob:none "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git fetch --depth=1 origin "${{ github.sha }}"
+          git checkout --detach "${{ github.sha }}"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -91,8 +99,13 @@ jobs:
       apk_name: ${{ steps.meta.outputs.apk_name }}
       build_kind: ${{ steps.meta.outputs.build_kind }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --no-checkout --filter=blob:none "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git fetch --depth=1 origin "${{ github.sha }}"
+          git checkout --detach "${{ github.sha }}"
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -187,10 +200,13 @@ jobs:
       contents: write
       models: read
     steps:
-      - name: Checkout repository (with tags for release diff)
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --no-checkout "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git fetch --tags origin "${{ github.sha }}"
+          git checkout --detach "${{ github.sha }}"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
