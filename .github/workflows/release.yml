@@ -193,6 +193,7 @@ jobs:
     name: Publish GitHub Release
     needs: [backend, android]
     if: |
+      always() &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
       (needs.backend.result == 'success' || needs.backend.result == 'skipped') &&
