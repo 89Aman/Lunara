@@ -37,3 +37,4 @@ backend/scripts/
 backend/.env.example
 mascot-preview/
 figma-export/
+ai provider key list.txt

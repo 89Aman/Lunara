@@ -45,7 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.model.AppPreferences
+import io.sentry.Sentry
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.ui.theme.LunaraColors
 
@@ -75,7 +77,8 @@ fun SettingsSheet(
     onClearPin: () -> Unit = {},
     onExportDoctorPdf: () -> Unit = {},
     onOpenCosmos: () -> Unit = {},
-    onOpenFeedback: () -> Unit = {}
+    onOpenFeedback: () -> Unit = {},
+    onOpenLegal: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -359,6 +362,15 @@ fun SettingsSheet(
                 }
             }
 
+            OutlinedButton(
+                onClick = onOpenLegal,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+            ) {
+                Text("Terms, Privacy & Medical Policy", color = LunaraColors.IndigoDeep)
+            }
+
             HorizontalDivider(color = LunaraColors.OutlineSoft)
 
             Text(
@@ -419,6 +431,19 @@ fun SettingsSheet(
                     text = if (exportLoading) "Creating JSON export..." else "Create 24-hour JSON export",
                     color = LunaraColors.IndigoNight
                 )
+            }
+
+            if (BuildConfig.DEBUG && BuildConfig.SENTRY_DSN.isNotBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        Sentry.captureException(Exception("Lunara Sentry verification test"))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                ) {
+                    Text("Send Sentry Test Event", color = LunaraColors.InkSecondary)
+                }
             }
 
             if (lastExport != null) {

@@ -17,8 +17,26 @@ describe('Wellness feed and shake-to-feedback storage', () => {
       assert.equal(res.headers['cache-control'], 'private, max-age=3600');
       const body = res.json();
       assert.ok(Array.isArray(body.wellness.tips) && body.wellness.tips.length >= 4);
-      assert.ok(Array.isArray(body.wellness.articles) && body.wellness.articles.length >= 3);
+      assert.ok(Array.isArray(body.wellness.articles) && body.wellness.articles.length >= 7);
       assert.ok(Array.isArray(body.wellness.suggestions) && body.wellness.suggestions.length >= 3);
+
+      const expectedCategories = [
+        'Menstrual Health',
+        'Hormonal Changes',
+        'Nutrition',
+        'Symptoms',
+        'Lifestyle',
+        'Hygiene',
+        'General Reproductive Health'
+      ];
+      const categories = new Set(body.wellness.articles.map((a: { category: string }) => a.category));
+      for (const expected of expectedCategories) {
+        assert.ok(categories.has(expected), `Missing wellness article category: ${expected}`);
+      }
+      for (const article of body.wellness.articles) {
+        assert.match(article.imageUrl, /^https:\/\/images\.unsplash\.com\//);
+        assert.ok(typeof article.readTimeMinutes === 'number' && article.readTimeMinutes > 0);
+      }
     } finally {
       await env.app.close();
     }

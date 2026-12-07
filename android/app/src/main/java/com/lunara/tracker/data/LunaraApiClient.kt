@@ -4,6 +4,11 @@ import com.lunara.tracker.model.CarePreferences
 import com.lunara.tracker.model.DailyLogRecord
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.model.FeedbackReceipt
+import com.lunara.tracker.model.LumiChatHealth
+import com.lunara.tracker.model.LumiChatResponse
+import com.lunara.tracker.model.LumiChatSession
+import com.lunara.tracker.model.LumiCycleContext
+import com.lunara.tracker.model.LumiRedFlag
 import com.lunara.tracker.model.OnboardingState
 import com.lunara.tracker.model.OwnerBootstrap
 import com.lunara.tracker.model.OwnerForecast
@@ -102,6 +107,37 @@ private data class WellnessResponseDto(val wellness: WellnessFeed)
 
 @Serializable
 private data class FeedbackResponseDto(val feedback: FeedbackReceipt)
+
+@Serializable
+private data class ChatSessionInnerDto(
+    val id: String,
+    val createdAt: String = "",
+    val expiresAt: String = "",
+    val maxTurns: Int = 10
+)
+
+@Serializable
+private data class ChatSessionResponseDto(val session: ChatSessionInnerDto)
+
+@Serializable
+private data class ChatResponseDto(
+    val sessionId: String,
+    val reply: String,
+    val provider: String = "",
+    val model: String = "",
+    val turnCount: Int = 0,
+    val redFlag: LumiRedFlag? = null,
+    val safetyAlert: Boolean = false,
+    val disclaimer: String? = null
+)
+
+@Serializable
+private data class ChatHealthResponseDto(
+    val status: String = "unavailable",
+    val configuredProviders: List<String> = emptyList(),
+    val available: Boolean? = null,
+    val activeProvider: String? = null
+)
 
 data class CreatedShare(
     val share: ShareRecord,
@@ -360,6 +396,65 @@ class LunaraApiClient(
             json.decodeFromString<FeedbackResponseDto>(resp).feedback
         }
     }
+
+    suspend fun createChatSession(accessToken: String): ApiResult<LumiChatSession> =
+        executeJson("POST", "/v1/chat/session", accessToken, "{}") { resp ->
+            val dto = json.decodeFromString<ChatSessionResponseDto>(resp).session
+            LumiChatSession(
+                sessionId = dto.id,
+                expiresAt = dto.expiresAt,
+                createdAt = dto.createdAt,
+                maxTurns = dto.maxTurns
+            )
+        }
+
+    suspend fun sendChatMessage(
+        accessToken: String,
+        message: String,
+        sessionId: String? = null,
+        cycleContext: LumiCycleContext? = null
+    ): ApiResult<LumiChatResponse> {
+        val payload = buildJsonObject {
+            put("message", message)
+            if (sessionId != null) {
+                put("sessionId", sessionId)
+            }
+            if (cycleContext != null) {
+                put("cycleContext", buildJsonObject {
+                    cycleContext.phase?.let { put("phase", it) }
+                    cycleContext.cycleDay?.let { put("cycleDay", it) }
+                    cycleContext.delayedDays?.let { put("delayedDays", it) }
+                    cycleContext.usualCycleLength?.let { put("usualCycleLength", it) }
+                    cycleContext.irregularMode?.let { put("irregularMode", it) }
+                })
+            }
+        }.toString()
+        return executeJson("POST", "/v1/chat", accessToken, payload) { resp ->
+            val dto = json.decodeFromString<ChatResponseDto>(resp)
+            LumiChatResponse(
+                sessionId = dto.sessionId,
+                reply = dto.reply,
+                provider = dto.provider,
+                model = dto.model,
+                turnCount = dto.turnCount,
+                redFlag = dto.redFlag,
+                safetyAlert = dto.redFlag?.triggered == true || dto.safetyAlert,
+                disclaimer = dto.disclaimer
+            )
+        }
+    }
+
+    suspend fun getChatHealth(accessToken: String): ApiResult<LumiChatHealth> =
+        executeJson("GET", "/v1/chat/health", accessToken, null) { resp ->
+            val dto = json.decodeFromString<ChatHealthResponseDto>(resp)
+            val isAvailable = dto.available ?: (dto.configuredProviders.isNotEmpty() && dto.status == "ok")
+            LumiChatHealth(
+                available = isAvailable,
+                activeProvider = dto.activeProvider ?: dto.configuredProviders.firstOrNull(),
+                status = dto.status,
+                configuredProviders = dto.configuredProviders
+            )
+        }
 
     private suspend fun <T> executeJson(
         method: String,

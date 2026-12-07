@@ -1,8 +1,12 @@
 package com.lunara.tracker.domain
 
+import com.lunara.tracker.model.OwnerForecast
+import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.model.WellnessArticle
 import com.lunara.tracker.model.WellnessFeed
 import com.lunara.tracker.model.WellnessTip
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 object WellnessEngine {
 
@@ -57,32 +61,70 @@ object WellnessEngine {
                 title = "Menstrual health and cycle literacy",
                 summary = "World Health Organization overview on menstrual health, hygiene, and understanding normal cycle variation.",
                 source = "WHO",
-                category = "Cycle Health",
-                url = "https://www.who.int/news-room/fact-sheets"
-            ),
-            WellnessArticle(
-                id = "art-acog-period",
-                title = "Managing period cramps and pelvic comfort",
-                summary = "Evidence-based guidance from OB-GYNs on relieving painful periods and knowing when to consult a clinician.",
-                source = "ACOG",
-                category = "Symptom Care",
-                url = "https://www.acog.org/womens-health/faqs/dysmenorrhea-painful-periods"
+                category = "Menstrual Health",
+                url = "https://www.who.int/news-room/fact-sheets",
+                imageUrl = "https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 4
             ),
             WellnessArticle(
                 id = "art-womenshealth-cycle",
                 title = "Your menstrual cycle phases explained",
                 summary = "Clear breakdown of menstrual, follicular, ovulation, and luteal phases and how hormones shift across the month.",
                 source = "Office on Women's Health",
-                category = "Education",
-                url = "https://womenshealth.gov/menstrual-cycle/your-menstrual-cycle"
+                category = "Hormonal Changes",
+                url = "https://womenshealth.gov/menstrual-cycle/your-menstrual-cycle",
+                imageUrl = "https://images.unsplash.com/photo-1506126613408-eca07ce68773?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 5
+            ),
+            WellnessArticle(
+                id = "art-nutrition-iron",
+                title = "Iron, hydration, and cycle nutrition",
+                summary = "Practical nutrition guidance for replenishing iron, supporting energy, and easing bloating through your cycle.",
+                source = "NHS",
+                category = "Nutrition",
+                url = "https://www.nhs.uk/conditions/vitamins-and-minerals/iron/",
+                imageUrl = "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 3
+            ),
+            WellnessArticle(
+                id = "art-acog-period",
+                title = "Managing period cramps and pelvic comfort",
+                summary = "Evidence-based guidance from OB-GYNs on relieving painful periods and knowing when to consult a clinician.",
+                source = "ACOG",
+                category = "Symptoms",
+                url = "https://www.acog.org/womens-health/faqs/dysmenorrhea-painful-periods",
+                imageUrl = "https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 4
             ),
             WellnessArticle(
                 id = "art-nih-sleep",
-                title = "Sleep, stress, and hormonal balance",
-                summary = "How consistent sleep schedules and stress reduction support steadier cycles and mood.",
+                title = "Sleep, stress, and daily rhythm",
+                summary = "How consistent sleep schedules, gentle movement, and stress reduction support steadier cycles and mood.",
                 source = "NIH",
-                category = "Wellness",
-                url = "https://www.nichd.nih.gov/health/topics/menstruation"
+                category = "Lifestyle",
+                url = "https://www.nichd.nih.gov/health/topics/menstruation",
+                imageUrl = "https://images.unsplash.com/photo-1511295742362-92c96b1cf484?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 3
+            ),
+            WellnessArticle(
+                id = "art-cdc-hygiene",
+                title = "Safe menstrual product care and hygiene",
+                summary = "Best practices for changing pads, tampons, and cups safely, plus gentle everyday care during your period.",
+                source = "CDC",
+                category = "Hygiene",
+                url = "https://www.cdc.gov/hygiene/about/menstrual-hygiene.html",
+                imageUrl = "https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 3
+            ),
+            WellnessArticle(
+                id = "art-acog-reproductive",
+                title = "When to check in on cycle changes",
+                summary = "What counts as a typical cycle range, common reasons a period may be late, and when to speak with a doctor.",
+                source = "ACOG",
+                category = "General Reproductive Health",
+                url = "https://www.acog.org/womens-health/faqs/abnormal-uterine-bleeding",
+                imageUrl = "https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=800&q=80",
+                readTimeMinutes = 5
             )
         ),
         suggestions = listOf(
@@ -106,5 +148,27 @@ object WellnessEngine {
         val matching = feed.tips.filter { it.phase == key }
         val others = feed.tips.filter { it.phase != key }
         return matching + others
+    }
+
+    /**
+     * Returns the number of days past [OwnerForecast.predictedStartOn] when today is after
+     * the predicted start, no open period is active, and no period has been logged on or after
+     * the predicted start. Returns null otherwise.
+     */
+    fun delayedPeriodDays(
+        today: LocalDate,
+        forecast: OwnerForecast?,
+        periods: List<PeriodRecord>
+    ): Int? {
+        val activePeriods = periods.filter { !it.deleted }
+        if (activePeriods.any { it.endsOn == null }) return null
+        val predictedStr = forecast?.takeIf { it.isReady }?.predictedStartOn ?: return null
+        val predictedStart = runCatching { LocalDate.parse(predictedStr) }.getOrNull() ?: return null
+        val startedOnOrAfterPredicted = activePeriods.any { period ->
+            val start = runCatching { LocalDate.parse(period.startsOn) }.getOrNull() ?: return@any false
+            !start.isBefore(predictedStart)
+        }
+        if (startedOnOrAfterPredicted || !today.isAfter(predictedStart)) return null
+        return ChronoUnit.DAYS.between(predictedStart, today).toInt()
     }
 }

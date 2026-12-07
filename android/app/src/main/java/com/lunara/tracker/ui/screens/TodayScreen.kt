@@ -1,28 +1,35 @@
 package com.lunara.tracker.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -38,26 +45,37 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lunara.tracker.model.DailyLogRecord
-import com.lunara.tracker.model.FlowLevel
+import coil.compose.AsyncImage
+import com.lunara.tracker.domain.CycleForecastEngine
+import com.lunara.tracker.domain.WellnessEngine
 import com.lunara.tracker.model.OwnerForecast
-import com.lunara.tracker.model.PainLevel
 import com.lunara.tracker.model.PeriodRecord
+import com.lunara.tracker.model.WellnessArticle
+import com.lunara.tracker.ui.components.CycleVisualStage
 import com.lunara.tracker.ui.components.LunaraBrandHeader
 import com.lunara.tracker.ui.components.LunaraMascot
 import com.lunara.tracker.ui.components.MascotMood
@@ -89,11 +107,14 @@ fun TodayScreen(
     onOpenDailyCheckIn: (LocalDate) -> Unit = {},
     onOpenInsights: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
+    onTalkWithLumi: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier,
     isLoadingSkeleton: Boolean = false
 ) {
     val haptic = LocalHapticFeedback.current
+    var selectedArticle by remember { mutableStateOf<WellnessArticle?>(null) }
+
     Crossfade(
         targetState = isLoadingSkeleton,
         animationSpec = LunaraMotion.standardTween(LunaraMotion.GentleMs),
@@ -106,6 +127,24 @@ fun TodayScreen(
             val openPeriod = uiState.openPeriod
             val recentPeriods = uiState.activePeriods.take(3)
             val todayLog = uiState.activeDailyLogsByDate[uiState.today.toString()]
+            val currentPhase = CycleForecastEngine.phaseForDate(
+                date = uiState.today,
+                periods = uiState.periods,
+                forecast = uiState.forecast,
+                usualCycleLength = uiState.onboarding.usualCycleLength
+                    ?: uiState.appPreferences.preferredCycleLength,
+                periodDurationDays = uiState.appPreferences.periodDurationDays
+            )
+            val cycleStage = CycleVisualStage.fromPhase(currentPhase)
+            val delayedDays = if (!uiState.effectiveIrregularMode) {
+                WellnessEngine.delayedPeriodDays(
+                    today = uiState.today,
+                    forecast = uiState.forecast,
+                    periods = uiState.periods
+                )
+            } else {
+                null
+            }
 
             PullToRefreshBox(
                 isRefreshing = uiState.syncLoading,
@@ -135,7 +174,8 @@ fun TodayScreen(
                             ) {
                                 LunaraMascot(
                                     mood = if (openPeriod != null) MascotMood.PERIOD_CARE else MascotMood.CALM,
-                                    size = 48.dp
+                                    size = 48.dp,
+                                    cycleStage = cycleStage
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     LunaraBrandHeader()
@@ -197,6 +237,20 @@ fun TodayScreen(
                             openPeriod = openPeriod,
                             irregularMode = uiState.effectiveIrregularMode
                         )
+                    }
+
+                    if (delayedDays != null && openPeriod == null) {
+                        item {
+                            DelayedPeriodCheckInCard(
+                                delayedDays = delayedDays,
+                                syncLoading = uiState.syncLoading,
+                                onLogPeriodStart = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onLogStartToday()
+                                },
+                                onTalkWithLumi = onTalkWithLumi
+                            )
+                        }
                     }
 
                     item {
@@ -290,17 +344,17 @@ fun TodayScreen(
                         }
                     }
 
-                    if (todayLog != null) {
-                        item {
-                            TodayCheckInStrip(
-                                todayLog = todayLog,
-                                onOpenCheckIn = { onOpenDailyCheckIn(uiState.today) }
-                            )
-                        }
-                    }
-
                     item {
                         InsightsEntryRow(onOpenInsights = onOpenInsights)
+                    }
+
+                    if (uiState.wellnessFeed.articles.isNotEmpty()) {
+                        item {
+                            WomensHealthArticleStrip(
+                                articles = uiState.wellnessFeed.articles,
+                                onSelectArticle = { selectedArticle = it }
+                            )
+                        }
                     }
 
                     item {
@@ -374,57 +428,285 @@ fun TodayScreen(
             }
         }
     }
+
+    val articleToRead = selectedArticle
+    if (articleToRead != null) {
+        ArticleReaderSheet(
+            article = articleToRead,
+            onDismiss = { selectedArticle = null }
+        )
+    }
 }
 
 @Composable
-private fun TodayCheckInStrip(
-    todayLog: DailyLogRecord,
-    onOpenCheckIn: () -> Unit
+private fun DelayedPeriodCheckInCard(
+    delayedDays: Int,
+    syncLoading: Boolean,
+    onLogPeriodStart: () -> Unit,
+    onTalkWithLumi: () -> Unit
 ) {
-    val parts = buildList {
-        if (todayLog.flow > 0) add("Flow: ${FlowLevel.fromCode(todayLog.flow).label}")
-        if (todayLog.pain > 0) add("Pain: ${PainLevel.fromCode(todayLog.pain).label}")
-        if (todayLog.moods.isNotEmpty()) add(todayLog.moods.take(2).joinToString(", ") { it.label })
-        if (todayLog.symptoms.isNotEmpty()) add(todayLog.symptoms.take(2).joinToString(", ") { it.label })
-    }
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenCheckIn),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(LunaraMotion.CardRadius),
         border = LunaraMotion.CardBorder,
         colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Today's Check-in",
+                    text = "Has your period started yet?",
                     style = MaterialTheme.typography.titleMedium,
                     color = LunaraColors.InkPrimary
                 )
                 Text(
-                    text = parts.joinToString(" · ").ifBlank { "Private note saved for today." },
+                    text = "It's been $delayedDays day${if (delayedDays == 1) "" else "s"} since your estimated start date.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LunaraColors.InkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    color = LunaraColors.InkSecondary
                 )
             }
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = "Edit today's check-in",
-                tint = LunaraColors.InkMuted
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onLogPeriodStart,
+                    enabled = !syncLoading,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, LunaraColors.PeriodRose.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "Log period start",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LunaraColors.PeriodRose,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Button(
+                    onClick = onTalkWithLumi,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LunaraColors.IndigoTint,
+                        contentColor = LunaraColors.IndigoDeep
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.size(5.dp))
+                    Text(
+                        text = "Talk with Lumi",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WomensHealthArticleStrip(
+    articles: List<WellnessArticle>,
+    onSelectArticle: (WellnessArticle) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Women's Health",
+            style = MaterialTheme.typography.titleLarge,
+            color = LunaraColors.InkPrimary
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(end = 4.dp)
+        ) {
+            items(articles, key = { it.id }) { article ->
+                Card(
+                    modifier = Modifier
+                        .width(248.dp)
+                        .clickable { onSelectArticle(article) },
+                    shape = RoundedCornerShape(LunaraMotion.CardRadius),
+                    border = LunaraMotion.CardBorder,
+                    colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 10f)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = LunaraMotion.CardRadius,
+                                        topEnd = LunaraMotion.CardRadius
+                                    )
+                                )
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            LunaraColors.IndigoTint,
+                                            LunaraColors.PeriodRoseTint
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                                contentDescription = null,
+                                tint = LunaraColors.IndigoSoft.copy(alpha = 0.55f),
+                                modifier = Modifier.size(28.dp)
+                            )
+                            if (article.imageUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = article.imageUrl,
+                                    contentDescription = article.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = LunaraColors.IndigoTint,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = article.category,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LunaraColors.IndigoDeep,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "${article.readTimeMinutes} min read",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LunaraColors.InkMuted
+                                )
+                            }
+                            Text(
+                                text = article.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = LunaraColors.InkPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = article.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LunaraColors.InkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArticleReaderSheet(
+    article: WellnessArticle,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = LunaraColors.MoonCream
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = LunaraColors.IndigoTint,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = article.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LunaraColors.IndigoDeep,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = "${article.readTimeMinutes} min read · ${article.source}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LunaraColors.InkSecondary
+                )
+            }
+            Text(
+                text = article.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = LunaraColors.InkPrimary
             )
+            Text(
+                text = article.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = LunaraColors.InkSecondary
+            )
+            if (article.url.isNotBlank()) {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(article.url))
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+                ) {
+                    Text(
+                        text = "Read full article at ${article.source}",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }

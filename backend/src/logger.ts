@@ -17,11 +17,17 @@ export const REDACT_PATHS = [
   'req.body.symptomMask',
   'req.body.flow',
   'req.body.pain',
+  'req.body.message',
+  'req.body.cycleContext',
   'res.body.inviteToken',
   'res.body.supportRequest',
+  'res.body.reply',
   '*.authorization',
   '*.token',
   '*.inviteToken',
+  '*.apiKey',
+  '*.message',
+  '*.reply',
   '*.startsOn',
   '*.endsOn',
   '*.startDate',
@@ -34,11 +40,26 @@ export const REDACT_PATHS = [
   '*.logDate'
 ];
 
+const GCP_SEVERITY_BY_LEVEL: Record<string, string> = {
+  trace: 'DEBUG',
+  debug: 'DEBUG',
+  info: 'INFO',
+  warn: 'WARNING',
+  error: 'ERROR',
+  fatal: 'CRITICAL'
+};
+
 export function createLoggerOptions(
   level: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent'
 ): FastifyLoggerOptions & PinoLoggerOptions {
   return {
     level,
+    messageKey: 'message',
+    formatters: {
+      level(label) {
+        return { severity: GCP_SEVERITY_BY_LEVEL[label] ?? 'INFO' };
+      }
+    },
     redact: {
       paths: REDACT_PATHS,
       censor: '[REDACTED]'

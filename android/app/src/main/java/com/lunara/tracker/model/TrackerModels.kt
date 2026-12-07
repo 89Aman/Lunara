@@ -281,7 +281,62 @@ data class WellnessArticle(
     val summary: String,
     val source: String,
     val category: String,
-    val url: String
+    val url: String,
+    val imageUrl: String = "",
+    val readTimeMinutes: Int = 3
+)
+
+@Serializable
+data class LumiChatMessage(
+    val id: String,
+    val role: String,
+    val content: String,
+    val createdAt: String = "",
+    val isSafetyAlert: Boolean = false
+)
+
+@Serializable
+data class LumiCycleContext(
+    val phase: String? = null,
+    val cycleDay: Int? = null,
+    val delayedDays: Int? = null,
+    val usualCycleLength: Int? = null,
+    val irregularMode: Boolean? = null
+)
+
+@Serializable
+data class LumiChatSession(
+    val sessionId: String,
+    val expiresAt: String = "",
+    val createdAt: String = "",
+    val maxTurns: Int = 10
+)
+
+@Serializable
+data class LumiRedFlag(
+    val triggered: Boolean = false,
+    val categories: List<String> = emptyList(),
+    val guidance: String? = null
+)
+
+@Serializable
+data class LumiChatResponse(
+    val sessionId: String,
+    val reply: String,
+    val provider: String = "",
+    val model: String = "",
+    val turnCount: Int = 0,
+    val redFlag: LumiRedFlag? = null,
+    val safetyAlert: Boolean = redFlag?.triggered == true,
+    val disclaimer: String? = null
+)
+
+@Serializable
+data class LumiChatHealth(
+    val available: Boolean = false,
+    val activeProvider: String? = null,
+    val status: String = "unavailable",
+    val configuredProviders: List<String> = emptyList()
 )
 
 @Serializable

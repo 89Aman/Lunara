@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AI_PROVIDER_NAMES, type ProviderName } from './ai/types.js';
 
 const envBooleanSchema = z
   .union([z.boolean(), z.string()])
@@ -48,6 +49,26 @@ const envSchema = z.object({
   RATE_LIMIT_SHARE_CREATE_WINDOW_MS: z.coerce.number().int().min(1000).default(3_600_000),
   RATE_LIMIT_SHARE_REDEEM_MAX: z.coerce.number().int().min(1).default(15),
   RATE_LIMIT_SHARE_REDEEM_WINDOW_MS: z.coerce.number().int().min(1000).default(3_600_000),
+  RATE_LIMIT_CHAT_MAX: z.coerce.number().int().min(1).default(20),
+  RATE_LIMIT_CHAT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+
+  // Optional AI provider configuration (no hardcoded secrets)
+  AI_PROVIDER_ORDER: z.string().default('gemini,openrouter,groq,ollama'),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(12_000),
+  AI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
+  AI_GEMINI_ENABLED: envBooleanSchema.default(true),
+  AI_GEMINI_API_KEY: z.string().trim().min(1).optional(),
+  AI_GEMINI_MODEL: z.string().trim().min(1).default('gemini-2.5-flash'),
+  AI_OPENROUTER_ENABLED: envBooleanSchema.default(true),
+  AI_OPENROUTER_API_KEY: z.string().trim().min(1).optional(),
+  AI_OPENROUTER_MODEL: z.string().trim().min(1).default('meta-llama/llama-3.3-70b-instruct:free'),
+  AI_GROQ_ENABLED: envBooleanSchema.default(true),
+  AI_GROQ_API_KEY: z.string().trim().min(1).optional(),
+  AI_GROQ_MODEL: z.string().trim().min(1).default('llama-3.3-70b-versatile'),
+  AI_OLLAMA_ENABLED: envBooleanSchema.default(true),
+  AI_OLLAMA_BASE_URL: z.string().url().optional(),
+  AI_OLLAMA_API_KEY: z.string().trim().min(1).optional(),
+  AI_OLLAMA_MODEL: z.string().trim().min(1).default('llama3.2'),
 
   // Android App Links & public invite fallback page
   ANDROID_APP_PACKAGE_NAME: z.string().trim().min(1).optional(),
@@ -85,6 +106,24 @@ export interface AppConfig {
   rateLimitShareCreateWindowMs: number;
   rateLimitShareRedeemMax: number;
   rateLimitShareRedeemWindowMs: number;
+  rateLimitChatMax: number;
+  rateLimitChatWindowMs: number;
+  aiProviderOrder: ProviderName[];
+  aiRequestTimeoutMs: number;
+  aiMaxRetries: number;
+  aiGeminiEnabled: boolean;
+  aiGeminiApiKey: string | undefined;
+  aiGeminiModel: string;
+  aiOpenrouterEnabled: boolean;
+  aiOpenrouterApiKey: string | undefined;
+  aiOpenrouterModel: string;
+  aiGroqEnabled: boolean;
+  aiGroqApiKey: string | undefined;
+  aiGroqModel: string;
+  aiOllamaEnabled: boolean;
+  aiOllamaBaseUrl: string | undefined;
+  aiOllamaApiKey: string | undefined;
+  aiOllamaModel: string;
   androidAppPackageName: string | undefined;
   androidAppSha256CertFingerprints: string[];
   inviteFallbackDownloadUrl: string | undefined;
@@ -101,6 +140,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     .split(',')
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
+
+  const aiProviderOrder = parsed.AI_PROVIDER_ORDER.split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item): item is ProviderName => (AI_PROVIDER_NAMES as readonly string[]).includes(item));
 
   return {
     nodeEnv: parsed.NODE_ENV,
@@ -126,6 +169,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     rateLimitShareCreateWindowMs: parsed.RATE_LIMIT_SHARE_CREATE_WINDOW_MS,
     rateLimitShareRedeemMax: parsed.RATE_LIMIT_SHARE_REDEEM_MAX,
     rateLimitShareRedeemWindowMs: parsed.RATE_LIMIT_SHARE_REDEEM_WINDOW_MS,
+    rateLimitChatMax: parsed.RATE_LIMIT_CHAT_MAX,
+    rateLimitChatWindowMs: parsed.RATE_LIMIT_CHAT_WINDOW_MS,
+    aiProviderOrder: aiProviderOrder.length > 0 ? aiProviderOrder : [...AI_PROVIDER_NAMES],
+    aiRequestTimeoutMs: parsed.AI_REQUEST_TIMEOUT_MS,
+    aiMaxRetries: parsed.AI_MAX_RETRIES,
+    aiGeminiEnabled: parsed.AI_GEMINI_ENABLED,
+    aiGeminiApiKey: parsed.AI_GEMINI_API_KEY,
+    aiGeminiModel: parsed.AI_GEMINI_MODEL,
+    aiOpenrouterEnabled: parsed.AI_OPENROUTER_ENABLED,
+    aiOpenrouterApiKey: parsed.AI_OPENROUTER_API_KEY,
+    aiOpenrouterModel: parsed.AI_OPENROUTER_MODEL,
+    aiGroqEnabled: parsed.AI_GROQ_ENABLED,
+    aiGroqApiKey: parsed.AI_GROQ_API_KEY,
+    aiGroqModel: parsed.AI_GROQ_MODEL,
+    aiOllamaEnabled: parsed.AI_OLLAMA_ENABLED,
+    aiOllamaBaseUrl: parsed.AI_OLLAMA_BASE_URL,
+    aiOllamaApiKey: parsed.AI_OLLAMA_API_KEY,
+    aiOllamaModel: parsed.AI_OLLAMA_MODEL,
     androidAppPackageName: parsed.ANDROID_APP_PACKAGE_NAME,
     androidAppSha256CertFingerprints: fingerprints,
     inviteFallbackDownloadUrl: parsed.INVITE_FALLBACK_DOWNLOAD_URL,

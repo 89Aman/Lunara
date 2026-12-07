@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -16,41 +17,53 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -82,10 +95,12 @@ import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.domain.CycleInsightsEngine
 import com.lunara.tracker.domain.DoctorReportPdfGenerator
 import com.lunara.tracker.ui.components.CapturedScreenshot
+import com.lunara.tracker.ui.components.CycleVisualStage
 import com.lunara.tracker.ui.components.DailyCheckInSheet
 import com.lunara.tracker.ui.components.FeedbackSheet
 import com.lunara.tracker.ui.components.InsightsSheet
 import com.lunara.tracker.ui.components.LaunchChimePlayer
+import com.lunara.tracker.ui.components.LegalDocsSheet
 import com.lunara.tracker.ui.components.ShakeToFeedbackEffect
 import com.lunara.tracker.ui.components.captureActivityScreenshot
 import com.lunara.tracker.ui.components.findActivity
@@ -94,6 +109,7 @@ import com.lunara.tracker.ui.screens.AppLockScreen
 import com.lunara.tracker.ui.screens.AuthScreen
 import com.lunara.tracker.ui.screens.CalendarScreen
 import com.lunara.tracker.ui.screens.CosmosScreen
+import com.lunara.tracker.ui.screens.LumiScreen
 import com.lunara.tracker.ui.screens.OnboardingScreen
 import com.lunara.tracker.ui.screens.PartnerScreen
 import com.lunara.tracker.ui.screens.TodayScreen
@@ -106,6 +122,7 @@ import java.time.LocalDate
 private enum class LunaraTab(val label: String, val icon: ImageVector) {
     TODAY("Today", Icons.Outlined.WbTwilight),
     CALENDAR("Calendar", Icons.Outlined.CalendarMonth),
+    LUMI("Lumi", Icons.Outlined.NightsStay),
     SHARING("Sharing", Icons.Outlined.FavoriteBorder),
     COSMOS("Cosmos", Icons.Outlined.AutoAwesome)
 }
@@ -121,6 +138,7 @@ fun LunaraApp(
     var checkInDateIso by rememberSaveable { mutableStateOf<String?>(null) }
     var showInsights by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showLegalDocs by rememberSaveable { mutableStateOf(false) }
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
     var feedbackScreenshot by remember { mutableStateOf<CapturedScreenshot?>(null) }
@@ -321,33 +339,15 @@ fun LunaraApp(
                     containerColor = LunaraColors.MoonCream,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
-                        NavigationBar(
-                            containerColor = LunaraColors.SurfaceWhite,
-                            tonalElevation = 0.dp
-                        ) {
-                            LunaraTab.entries.forEach { tab ->
-                                NavigationBarItem(
-                                    selected = activeTab == tab,
-                                    onClick = {
-                                        if (activeTab != tab) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            activeTab = tab
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(imageVector = tab.icon, contentDescription = tab.label)
-                                    },
-                                    label = { Text(tab.label) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = LunaraColors.IndigoDeep,
-                                        selectedTextColor = LunaraColors.IndigoDeep,
-                                        indicatorColor = LunaraColors.IndigoTint,
-                                        unselectedIconColor = LunaraColors.InkMuted,
-                                        unselectedTextColor = LunaraColors.InkMuted
-                                    )
-                                )
+                        LunaraPillBottomBar(
+                            activeTab = activeTab,
+                            onSelectTab = { tab ->
+                                if (activeTab != tab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeTab = tab
+                                }
                             }
-                        }
+                        )
                     }
                 ) { innerPadding ->
                     Box(
@@ -375,6 +375,21 @@ fun LunaraApp(
                             },
                             label = "lunara_tab_transition"
                         ) { tab ->
+                            val currentPhase = remember(
+                                uiState.today,
+                                uiState.activePeriods,
+                                uiState.forecast,
+                                uiState.appPreferences.preferredCycleLength,
+                                uiState.appPreferences.periodDurationDays
+                            ) {
+                                CycleForecastEngine.phaseForDate(
+                                    date = uiState.today,
+                                    periods = uiState.activePeriods,
+                                    forecast = uiState.forecast,
+                                    usualCycleLength = uiState.appPreferences.preferredCycleLength,
+                                    periodDurationDays = uiState.appPreferences.periodDurationDays
+                                )
+                            }
                             when (tab) {
                                 LunaraTab.TODAY -> TodayScreen(
                                     uiState = uiState,
@@ -388,6 +403,10 @@ fun LunaraApp(
                                     onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
                                     onOpenInsights = { showInsights = true },
                                     onOpenCalendar = { activeTab = LunaraTab.CALENDAR },
+                                    onTalkWithLumi = {
+                                        activeTab = LunaraTab.LUMI
+                                        viewModel.openLumiWithDelayedPeriodPrompt()
+                                    },
                                     listState = todayListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
                                 )
@@ -402,6 +421,19 @@ fun LunaraApp(
                                     appPreferences = uiState.appPreferences,
                                     listState = calendarListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
+                                )
+
+                                LunaraTab.LUMI -> LumiScreen(
+                                    messages = uiState.lumiMessages,
+                                    isLoading = uiState.lumiLoading,
+                                    errorMessage = uiState.lumiError,
+                                    shareCycleContext = uiState.lumiShareCycleContext,
+                                    delayedPeriodDays = uiState.lumiDelayedPeriodDays,
+                                    cycleStage = CycleVisualStage.fromPhase(currentPhase),
+                                    onSendMessage = viewModel::sendLumiMessage,
+                                    onRetry = viewModel::retryLastLumiMessage,
+                                    onNewChat = viewModel::startNewLumiChat,
+                                    onToggleShareCycleContext = viewModel::toggleLumiCycleContext
                                 )
 
                                 LunaraTab.SHARING -> PartnerScreen(
@@ -424,13 +456,7 @@ fun LunaraApp(
                                     onSaveProfile = viewModel::saveProfile,
                                     horoscopeLoading = uiState.horoscopeLoading,
                                     wellnessFeed = uiState.wellnessFeed,
-                                    currentPhase = CycleForecastEngine.phaseForDate(
-                                        date = uiState.today,
-                                        periods = uiState.activePeriods,
-                                        forecast = uiState.forecast,
-                                        usualCycleLength = uiState.appPreferences.preferredCycleLength,
-                                        periodDurationDays = uiState.appPreferences.periodDurationDays
-                                    )
+                                    currentPhase = currentPhase
                                 )
                             }
                         }
@@ -576,7 +602,17 @@ fun LunaraApp(
                                 viewModel.clearFeedbackError()
                                 showFeedbackSheet = true
                             }
+                        },
+                        onOpenLegal = {
+                            showSettings = false
+                            showLegalDocs = true
                         }
+                    )
+                }
+
+                if (showLegalDocs) {
+                    LegalDocsSheet(
+                        onDismiss = { showLegalDocs = false }
                     )
                 }
 
@@ -640,6 +676,82 @@ fun LunaraApp(
             exit = fadeOut(animationSpec = LunaraMotion.standardTween(LunaraMotion.GentleMs))
         ) {
             LunaraSplashOverlay()
+        }
+    }
+}
+
+@Composable
+private fun LunaraPillBottomBar(
+    activeTab: LunaraTab,
+    onSelectTab: (LunaraTab) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = LunaraColors.SurfaceWhite,
+            border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
+            shadowElevation = 6.dp,
+            tonalElevation = 0.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LunaraTab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) LunaraColors.IndigoTint else Color.Transparent,
+                        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
+                        label = "tab_pill_bg"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) LunaraColors.IndigoDeep else LunaraColors.InkMuted,
+                        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
+                        label = "tab_content_color"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(pillColor)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelectTab(tab) }
+                            )
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

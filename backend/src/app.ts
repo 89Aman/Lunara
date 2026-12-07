@@ -1,4 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { ProviderManager } from './ai/provider-manager.js';
+import { ChatSessionStore } from './ai/session-store.js';
 import type { TokenVerifier } from './auth/jwt.js';
 import type { TrackerRepository } from './db/repository.js';
 import { createLoggerOptions } from './logger.js';
@@ -24,11 +26,16 @@ export interface BuildAppOptions {
   rateLimitShareCreateWindowMs?: number;
   rateLimitShareRedeemMax?: number;
   rateLimitShareRedeemWindowMs?: number;
+  rateLimitChatMax?: number;
+  rateLimitChatWindowMs?: number;
   androidAppPackageName?: string | undefined;
   androidAppSha256CertFingerprints?: string[];
   inviteFallbackDownloadUrl?: string | undefined;
   appPublicName?: string;
   horoscopeService?: HoroscopeService;
+  aiProviderManager?: ProviderManager;
+  chatSessionStore?: ChatSessionStore;
+  chatLimiter?: RateLimiter;
   now?: () => Date;
 }
 
@@ -154,24 +161,46 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const horoscopeService =
     options.horoscopeService ?? createHoroscopeService({ now: nowDateFn });
 
-  await app.register(
-    async (v1App) => {
-      await registerV1Routes(v1App, {
-        repository: options.repository,
-        tokenVerifier: options.tokenVerifier,
-        storage: options.storage ?? null,
-        authAdmin: options.authAdmin ?? null,
-        shareCreateLimiter,
-        shareRedeemLimiter,
-        shareInviteTtlHours: options.shareInviteTtlHours ?? 24,
-        exportTtlHours: options.exportTtlHours ?? 24,
-        freshAuthMaxAgeSeconds: options.freshAuthMaxAgeSeconds ?? 300,
-        horoscopeService,
-        now: nowDateFn
-      });
-    },
-    { prefix: '/v1' }
-  );
+  const chatLimiter =
+    options.chatLimiter ??
+    createSlidingWindowRateLimiter({
+      maxRequests: options.rateLimitChatMax ?? 20,
+      windowMs: options.rateLimitChatWindowMs ?? 60_000,
+      now: nowMsFn
+    });
+
+  const aiProviderManager =
+    options.aiProviderManager ?? new ProviderManager({ providers: [], now: nowDateFn });
+
+  const chatSessionStore =
+    options.chatSessionStore ?? new ChatSessionStore({ now: nowDateFn });
+
+  const registerRoutesAtPrefix = async (prefix: string) => {
+    await app.register(
+      async (v1App) => {
+        await registerV1Routes(v1App, {
+          repository: options.repository,
+          tokenVerifier: options.tokenVerifier,
+          storage: options.storage ?? null,
+          authAdmin: options.authAdmin ?? null,
+          shareCreateLimiter,
+          shareRedeemLimiter,
+          shareInviteTtlHours: options.shareInviteTtlHours ?? 24,
+          exportTtlHours: options.exportTtlHours ?? 24,
+          freshAuthMaxAgeSeconds: options.freshAuthMaxAgeSeconds ?? 300,
+          horoscopeService,
+          aiProviderManager,
+          chatSessionStore,
+          chatLimiter,
+          now: nowDateFn
+        });
+      },
+      { prefix }
+    );
+  };
+
+  await registerRoutesAtPrefix('/v1');
+  await registerRoutesAtPrefix('/api/v1');
 
   return app;
 }

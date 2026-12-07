@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lunara.tracker.domain.CyclePhase
 import com.lunara.tracker.ui.theme.LunaraColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -37,26 +39,88 @@ enum class MascotMood {
     SLEEPY
 }
 
+/**
+ * Purely aesthetic moon-inspired visual stages for Lumi.
+ * Symbolic visual metaphor only — lunar phases do not determine menstrual cycles.
+ */
+enum class CycleVisualStage {
+    MENSTRUATION,
+    EARLY_FOLLICULAR,
+    PEAK_GLOW,
+    PRE_PERIOD,
+    NEUTRAL;
+
+    companion object {
+        fun fromPhase(phase: CyclePhase): CycleVisualStage = when (phase) {
+            CyclePhase.CONFIRMED_PERIOD, CyclePhase.PREDICTED_PERIOD -> MENSTRUATION
+            CyclePhase.FOLLICULAR -> EARLY_FOLLICULAR
+            CyclePhase.HIGH_PREGNANCY_CHANCE -> PEAK_GLOW
+            CyclePhase.LUTEAL -> PRE_PERIOD
+            CyclePhase.NONE -> NEUTRAL
+        }
+    }
+}
+
 private val LumiPeriodRed = Color(0xFFD9485F)
 private val LumiPeriodSparkle = Color(0xFFF9D6DC)
+private val LumiPeakGold = Color(0xFFFFF1D6)
+private val LumiPrePeriodLavender = Color(0xFFE7DEF8)
 
 /**
  * Lumi — Lunara's animated Crescent Moon Spirit mascot.
- * Turns warm red during active periods (MascotMood.PERIOD_CARE) and Lunar Gold otherwise.
- * Drop into any screen with one line: `LunaraMascot(mood = MascotMood.CALM, size = 56.dp)`.
+ * Turns warm red during active periods (MascotMood.PERIOD_CARE or CycleVisualStage.MENSTRUATION)
+ * and transitions smoothly across moon-inspired visual stages when [cycleStage] is provided.
  */
 @Composable
 fun LunaraMascot(
     mood: MascotMood = MascotMood.CALM,
     size: Dp = 64.dp,
     showBadge: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cycleStage: CycleVisualStage? = null
 ) {
-    val isPeriod = mood == MascotMood.PERIOD_CARE
+    val effectiveStage = cycleStage ?: if (mood == MascotMood.PERIOD_CARE) {
+        CycleVisualStage.MENSTRUATION
+    } else {
+        CycleVisualStage.NEUTRAL
+    }
+    val isPeriod = effectiveStage == CycleVisualStage.MENSTRUATION || mood == MascotMood.PERIOD_CARE
+
+    val targetBodyColor = when (effectiveStage) {
+        CycleVisualStage.MENSTRUATION -> LumiPeriodRed
+        CycleVisualStage.EARLY_FOLLICULAR -> LunaraColors.LunarGold
+        CycleVisualStage.PEAK_GLOW -> LumiPeakGold
+        CycleVisualStage.PRE_PERIOD -> LumiPrePeriodLavender
+        CycleVisualStage.NEUTRAL -> LunaraColors.LunarGold
+    }
+    val targetCutoutOffset = when (effectiveStage) {
+        CycleVisualStage.MENSTRUATION -> 0.46f
+        CycleVisualStage.EARLY_FOLLICULAR -> 0.64f
+        CycleVisualStage.PEAK_GLOW -> 1.65f
+        CycleVisualStage.PRE_PERIOD -> 0.52f
+        CycleVisualStage.NEUTRAL -> 0.46f
+    }
+    val targetCutoutRadius = when (effectiveStage) {
+        CycleVisualStage.MENSTRUATION -> 0.78f
+        CycleVisualStage.EARLY_FOLLICULAR -> 0.72f
+        CycleVisualStage.PEAK_GLOW -> 0.55f
+        CycleVisualStage.PRE_PERIOD -> 0.76f
+        CycleVisualStage.NEUTRAL -> 0.78f
+    }
+    val targetFaceOffsetX = when (effectiveStage) {
+        CycleVisualStage.PEAK_GLOW -> 0f
+        CycleVisualStage.EARLY_FOLLICULAR -> -0.22f
+        else -> -0.34f
+    }
+    val targetAuraAlpha = when (effectiveStage) {
+        CycleVisualStage.PEAK_GLOW -> 0.42f
+        CycleVisualStage.EARLY_FOLLICULAR -> 0.32f
+        else -> 0.28f
+    }
 
     val bodyColor by animateColorAsState(
-        targetValue = if (isPeriod) LumiPeriodRed else LunaraColors.LunarGold,
-        animationSpec = tween(durationMillis = 450),
+        targetValue = targetBodyColor,
+        animationSpec = tween(durationMillis = 550),
         label = "lumi_body_color"
     )
     val featureColor by animateColorAsState(
@@ -73,6 +137,26 @@ fun LunaraMascot(
         targetValue = if (isPeriod) LumiPeriodSparkle else LunaraColors.StarGlow,
         animationSpec = tween(durationMillis = 450),
         label = "lumi_sparkle_color"
+    )
+    val cutoutOffsetFactor by animateFloatAsState(
+        targetValue = targetCutoutOffset,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "lumi_cutout_offset"
+    )
+    val cutoutRadiusFactor by animateFloatAsState(
+        targetValue = targetCutoutRadius,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "lumi_cutout_radius"
+    )
+    val faceOffsetFactor by animateFloatAsState(
+        targetValue = targetFaceOffsetX,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "lumi_face_offset"
+    )
+    val auraAlpha by animateFloatAsState(
+        targetValue = targetAuraAlpha,
+        animationSpec = tween(durationMillis = 600),
+        label = "lumi_aura_alpha"
     )
 
     val transition = rememberInfiniteTransition(label = "lumi_motion")
@@ -135,7 +219,7 @@ fun LunaraMascot(
         // Soft aura glow behind Lumi
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(bodyColor.copy(alpha = 0.28f), Color.Transparent),
+                colors = listOf(bodyColor.copy(alpha = auraAlpha), Color.Transparent),
                 center = Offset(cx, cy + bobY),
                 radius = w * 0.40f * glowPulse
             ),
@@ -143,7 +227,7 @@ fun LunaraMascot(
             center = Offset(cx, cy + bobY)
         )
 
-        // Crescent body drawn cleanly by subtracting offset cutout in badge color
+        // Moon body with smooth animated cutout progression
         val moonCenter = Offset(cx - w * 0.02f, cy + bobY)
         val moonRadius = w * 0.27f
         drawCircle(
@@ -151,14 +235,19 @@ fun LunaraMascot(
             radius = moonRadius,
             center = moonCenter
         )
-        drawCircle(
-            color = if (showBadge) LunaraColors.IndigoDeep else LunaraColors.MoonCream,
-            radius = moonRadius * 0.78f,
-            center = Offset(moonCenter.x + moonRadius * 0.46f, moonCenter.y - moonRadius * 0.20f)
-        )
+        if (cutoutOffsetFactor < 1.5f) {
+            drawCircle(
+                color = if (showBadge) LunaraColors.IndigoDeep else LunaraColors.MoonCream,
+                radius = moonRadius * cutoutRadiusFactor,
+                center = Offset(
+                    moonCenter.x + moonRadius * cutoutOffsetFactor,
+                    moonCenter.y - moonRadius * 0.20f
+                )
+            )
+        }
 
-        // Cute face on Lumi's cheek
-        val fx = moonCenter.x - moonRadius * 0.34f
+        // Cute face on Lumi
+        val fx = moonCenter.x + moonRadius * faceOffsetFactor
         val fy = moonCenter.y + moonRadius * 0.14f
         val eyeStroke = Stroke(width = (w * 0.028f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
         val eyeR = moonRadius * 0.14f

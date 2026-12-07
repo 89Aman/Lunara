@@ -24,6 +24,8 @@ import com.lunara.tracker.model.CachedHoroscope
 import com.lunara.tracker.model.CarePreferences
 import com.lunara.tracker.model.DailyLogRecord
 import com.lunara.tracker.model.ExportInfo
+import com.lunara.tracker.model.LumiChatMessage
+import com.lunara.tracker.model.LumiCycleContext
 import com.lunara.tracker.model.OnboardingState
 import com.lunara.tracker.model.OwnerCacheState
 import com.lunara.tracker.model.OwnerForecast
@@ -45,6 +47,7 @@ import com.lunara.tracker.ui.components.AppIconManager
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 enum class AuthStep {
@@ -101,7 +104,12 @@ data class TrackerUiState(
     val feedbackSubmitting: Boolean = false,
     val feedbackError: String? = null,
     val hasPinConfigured: Boolean = false,
-    val isAppLocked: Boolean = false
+    val isAppLocked: Boolean = false,
+    val lumiMessages: List<LumiChatMessage> = emptyList(),
+    val lumiSessionId: String? = null,
+    val lumiLoading: Boolean = false,
+    val lumiError: String? = null,
+    val lumiShareCycleContext: Boolean = false
 ) {
     val activePeriods: List<PeriodRecord>
         get() = periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
@@ -114,6 +122,9 @@ data class TrackerUiState(
 
     val effectiveIrregularMode: Boolean
         get() = onboarding.irregularMode || appPreferences.irregularMode
+
+    val lumiDelayedPeriodDays: Int?
+        get() = WellnessEngine.delayedPeriodDays(today, forecast, periods)
 }
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
@@ -127,6 +138,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private val horoscopeClient = HoroscopeClient()
     private var liveHoroscope: CachedHoroscope? = null
     private var appLockConfig: AppLockConfig = AppLockConfig()
+    private var lastLumiUserPrompt: String? = null
 
     private val _uiState = MutableStateFlow(TrackerUiState())
     val uiState: StateFlow<TrackerUiState> = _uiState.asStateFlow()
@@ -431,6 +443,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun forceSignOut(reason: String?) {
         sessionStore.clearAll()
         appLockConfig = AppLockConfig()
+        lastLumiUserPrompt = null
         _uiState.value = TrackerUiState(
             authStep = AuthStep.ENTER_EMAIL,
             authError = reason,
@@ -1392,6 +1405,141 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearFeedbackError() {
         _uiState.update { it.copy(feedbackError = null) }
+    }
+
+    fun sendLumiMessage(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty() || _uiState.value.lumiLoading) return
+        val userMsg = LumiChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = "user",
+            content = text,
+            createdAt = Instant.now().toString()
+        )
+        lastLumiUserPrompt = text
+        _uiState.update {
+            it.copy(
+                lumiMessages = it.lumiMessages + userMsg,
+                lumiLoading = true,
+                lumiError = null
+            )
+        }
+        dispatchLumiRequest(text)
+    }
+
+    fun retryLastLumiMessage() {
+        if (_uiState.value.lumiLoading) return
+        val prompt = lastLumiUserPrompt
+            ?: _uiState.value.lumiMessages.lastOrNull { it.role == "user" }?.content
+            ?: return
+        _uiState.update { it.copy(lumiLoading = true, lumiError = null) }
+        dispatchLumiRequest(prompt)
+    }
+
+    fun startNewLumiChat() {
+        lastLumiUserPrompt = null
+        _uiState.update {
+            it.copy(
+                lumiMessages = emptyList(),
+                lumiSessionId = null,
+                lumiLoading = false,
+                lumiError = null
+            )
+        }
+    }
+
+    fun toggleLumiCycleContext(enabled: Boolean) {
+        _uiState.update { it.copy(lumiShareCycleContext = enabled) }
+    }
+
+    fun openLumiWithDelayedPeriodPrompt() {
+        val state = _uiState.value
+        if (state.lumiMessages.isNotEmpty() || state.lumiLoading) return
+        val days = state.lumiDelayedPeriodDays
+        val prompt = if (days != null) {
+            val unit = if (days == 1) "day" else "days"
+            "My period is $days $unit past my expected date. What are common reasons a period can be late, and when should I check in with a doctor?"
+        } else {
+            "My period hasn't started yet. What are common reasons a period can be late?"
+        }
+        sendLumiMessage(prompt)
+    }
+
+    private fun dispatchLumiRequest(prompt: String) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val cycleContext = if (state.lumiShareCycleContext) {
+                buildLumiCycleContext(state)
+            } else {
+                null
+            }
+            val res = withValidToken { token ->
+                apiClient.sendChatMessage(
+                    accessToken = token,
+                    message = prompt,
+                    sessionId = state.lumiSessionId,
+                    cycleContext = cycleContext
+                )
+            }
+            when (res) {
+                is ApiResult.Success -> {
+                    val replyMsg = LumiChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        role = "assistant",
+                        content = res.data.reply,
+                        createdAt = Instant.now().toString(),
+                        isSafetyAlert = res.data.safetyAlert
+                    )
+                    _uiState.update {
+                        it.copy(
+                            lumiSessionId = res.data.sessionId,
+                            lumiMessages = it.lumiMessages + replyMsg,
+                            lumiLoading = false,
+                            lumiError = null
+                        )
+                    }
+                }
+                is ApiResult.RateLimited -> {
+                    _uiState.update { it.copy(lumiLoading = false, lumiError = res.message) }
+                }
+                is ApiResult.NetworkError -> {
+                    _uiState.update { it.copy(lumiLoading = false, lumiError = res.message) }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update { it.copy(lumiLoading = false, lumiError = res.message) }
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(lumiLoading = false, lumiError = "Could not reach Lumi right now.")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildLumiCycleContext(state: TrackerUiState): LumiCycleContext {
+        val usualLength = state.onboarding.usualCycleLength ?: state.appPreferences.preferredCycleLength
+        val phase = CycleForecastEngine.phaseForDate(
+            date = state.today,
+            periods = state.activePeriods,
+            forecast = state.forecast,
+            usualCycleLength = usualLength,
+            periodDurationDays = state.appPreferences.periodDurationDays
+        )
+        val latestStart = state.activePeriods
+            .mapNotNull { runCatching { LocalDate.parse(it.startsOn) }.getOrNull() }
+            .filter { !it.isAfter(state.today) }
+            .maxOrNull()
+        val cycleDay = latestStart?.let {
+            ChronoUnit.DAYS.between(it, state.today).toInt() + 1
+        }?.takeIf { it >= 1 }
+        return LumiCycleContext(
+            phase = phase.name.lowercase(),
+            cycleDay = cycleDay,
+            delayedDays = state.lumiDelayedPeriodDays,
+            usualCycleLength = usualLength,
+            irregularMode = state.effectiveIrregularMode
+        )
     }
 
     private fun syncNotifications() {

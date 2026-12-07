@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { AiUnavailableError, ProviderManager } from '../ai/provider-manager.js';
+import { buildLumiSystemPrompt, checkMedicalRedFlags, URGENT_MEDICAL_GUIDANCE } from '../ai/safety.js';
+import { ChatSessionStore } from '../ai/session-store.js';
+import { ProviderError } from '../ai/types.js';
 import { AuthError, isFreshAuth, type AuthUser, type TokenVerifier } from '../auth/jwt.js';
 import { generateInviteToken, hashInviteToken } from '../auth/tokens.js';
 import type { TrackerRepository } from '../db/repository.js';
@@ -171,6 +175,9 @@ export interface V1RouteDependencies {
   exportTtlHours: number;
   freshAuthMaxAgeSeconds: number;
   horoscopeService?: HoroscopeService;
+  aiProviderManager?: ProviderManager;
+  chatSessionStore?: ChatSessionStore;
+  chatLimiter?: RateLimiter;
   now?: () => Date;
 }
 
@@ -213,6 +220,11 @@ export async function registerV1Routes(
   const nowFn = deps.now ?? (() => new Date());
   const horoscopeService =
     deps.horoscopeService ?? createHoroscopeService({ now: nowFn });
+  const aiProviderManager =
+    deps.aiProviderManager ?? new ProviderManager({ providers: [], now: nowFn });
+  const chatSessionStore =
+    deps.chatSessionStore ?? new ChatSessionStore({ now: nowFn });
+  const chatLimiter = deps.chatLimiter ?? deps.shareCreateLimiter;
 
   app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
@@ -934,6 +946,138 @@ export async function registerV1Routes(
         hasScreenshot: uploaded.screenshotPath !== null
       }
     });
+  });
+
+  // GET /v1/health - Authenticated service health including AI provider summary.
+  app.get('/health', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const aiHealth = aiProviderManager.getHealth();
+    return reply.code(200).send({
+      status: 'ok',
+      ai: {
+        status: aiHealth.status,
+        configuredProviders: aiHealth.configuredProviders
+      }
+    });
+  });
+
+  // GET /v1/chat/health - Authenticated AI provider health and token usage metrics.
+  app.get('/chat/health', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return reply.code(200).send(aiProviderManager.getHealth());
+  });
+
+  // POST /v1/chat/session - Create an ephemeral user-scoped Lumi chat session.
+  app.post('/chat/session', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const userId = request.authUser!.userId;
+    const rate = chatLimiter.consume(`chat-session:${userId}`);
+    if (!rate.allowed) {
+      reply.header('Retry-After', String(rate.retryAfterSeconds));
+      return sendError(reply, 429, 'RATE_LIMITED', 'Too many chat session requests');
+    }
+
+    const session = chatSessionStore.createSession(userId);
+    return reply.code(201).send({
+      session: {
+        id: session.id,
+        createdAt: session.createdAt,
+        expiresAt: session.expiresAt,
+        maxTurns: chatSessionStore.maxTurnsPerSession
+      }
+    });
+  });
+
+  const cycleContextSchema = z.object({
+    phase: z.string().trim().min(1).max(64).optional(),
+    cycleDay: z.number().int().min(1).max(120).optional(),
+    delayedDays: z.number().int().min(0).max(180).optional(),
+    usualCycleLength: z.number().int().min(15).max(90).optional(),
+    irregularMode: z.boolean().optional()
+  });
+
+  const chatPostBodySchema = z.object({
+    message: z.string().trim().min(1).max(2000),
+    sessionId: z.string().uuid().optional(),
+    cycleContext: cycleContextSchema.optional()
+  });
+
+  // POST /v1/chat - Send a message to Lumi using provider-agnostic failover and safety checks.
+  app.post('/chat', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const userId = request.authUser!.userId;
+    const rate = chatLimiter.consume(`chat:${userId}`);
+    if (!rate.allowed) {
+      reply.header('Retry-After', String(rate.retryAfterSeconds));
+      return sendError(reply, 429, 'RATE_LIMITED', 'Too many chat requests');
+    }
+
+    const bodyResult = chatPostBodySchema.safeParse(request.body);
+    if (!bodyResult.success) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', 'Invalid chat request', {
+        issues: bodyResult.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message
+        }))
+      });
+    }
+
+    const { message, sessionId: requestedSessionId, cycleContext } = bodyResult.data;
+    const session = requestedSessionId
+      ? chatSessionStore.getSession(userId, requestedSessionId)
+      : chatSessionStore.createSession(userId);
+
+    if (!session) {
+      return sendError(reply, 404, 'CHAT_SESSION_NOT_FOUND', 'Chat session not found or expired');
+    }
+
+    const redFlag = checkMedicalRedFlags(message);
+
+    if (!aiProviderManager.hasConfiguredProviders()) {
+      return sendError(reply, 503, 'AI_PROVIDER_UNAVAILABLE', 'No AI providers are configured', {
+        redFlag
+      });
+    }
+
+    const systemPrompt = buildLumiSystemPrompt(cycleContext);
+    const history = chatSessionStore.toChatMessages(session);
+
+    try {
+      const result = await aiProviderManager.generate({
+        systemPrompt,
+        messages: [...history, { role: 'user', content: message }]
+      });
+
+      const replyText =
+        redFlag.triggered && !result.text.toLowerCase().includes('urgent medical')
+          ? `${URGENT_MEDICAL_GUIDANCE}\n\n${result.text}`
+          : result.text;
+
+      const updated = chatSessionStore.appendTurn(userId, session.id, message, replyText);
+
+      return reply.code(200).send({
+        sessionId: session.id,
+        reply: replyText,
+        provider: result.provider,
+        model: result.model,
+        turnCount: updated?.turns.length ?? session.turns.length,
+        redFlag,
+        usage: {
+          promptTokens: result.usage?.promptTokens ?? 0,
+          completionTokens: result.usage?.completionTokens ?? 0,
+          totalTokens: result.usage?.totalTokens ?? 0
+        }
+      });
+    } catch (error) {
+      if (error instanceof AiUnavailableError) {
+        return sendError(reply, 503, 'AI_PROVIDER_UNAVAILABLE', error.message, { redFlag });
+      }
+      if (error instanceof ProviderError && error.isValidationOrSafetyRefusal) {
+        return sendError(reply, 400, error.code, 'Request could not be processed safely');
+      }
+      request.log.error({ err: error }, 'Unexpected AI chat error');
+      return sendError(reply, 503, 'AI_PROVIDER_UNAVAILABLE', 'AI service temporarily unavailable');
+    }
   });
 
   // DELETE /v1/account - Require fresh auth, mark deletion pending, delete Storage then Auth user.

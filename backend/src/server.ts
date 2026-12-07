@@ -1,3 +1,8 @@
+import { ProviderManager } from './ai/provider-manager.js';
+import { GeminiProvider } from './ai/providers/gemini.js';
+import { GroqProvider } from './ai/providers/groq.js';
+import { OllamaProvider } from './ai/providers/ollama.js';
+import { OpenRouterProvider } from './ai/providers/openrouter.js';
 import { buildApp } from './app.js';
 import { createSupabaseJwtVerifier } from './auth/jwt.js';
 import { loadConfig } from './config.js';
@@ -41,6 +46,35 @@ async function main(): Promise<void> {
       })
     : null;
 
+  const aiProviderManager = new ProviderManager({
+    providers: [
+      new GeminiProvider({
+        apiKey: config.aiGeminiApiKey,
+        model: config.aiGeminiModel,
+        enabled: config.aiGeminiEnabled
+      }),
+      new OpenRouterProvider({
+        apiKey: config.aiOpenrouterApiKey,
+        model: config.aiOpenrouterModel,
+        enabled: config.aiOpenrouterEnabled
+      }),
+      new GroqProvider({
+        apiKey: config.aiGroqApiKey,
+        model: config.aiGroqModel,
+        enabled: config.aiGroqEnabled
+      }),
+      new OllamaProvider({
+        baseUrl: config.aiOllamaBaseUrl,
+        apiKey: config.aiOllamaApiKey,
+        model: config.aiOllamaModel,
+        enabled: config.aiOllamaEnabled
+      })
+    ],
+    providerOrder: config.aiProviderOrder,
+    maxRetries: config.aiMaxRetries,
+    timeoutMs: config.aiRequestTimeoutMs
+  });
+
   const app = await buildApp({
     repository,
     tokenVerifier,
@@ -54,10 +88,13 @@ async function main(): Promise<void> {
     rateLimitShareCreateWindowMs: config.rateLimitShareCreateWindowMs,
     rateLimitShareRedeemMax: config.rateLimitShareRedeemMax,
     rateLimitShareRedeemWindowMs: config.rateLimitShareRedeemWindowMs,
+    rateLimitChatMax: config.rateLimitChatMax,
+    rateLimitChatWindowMs: config.rateLimitChatWindowMs,
     androidAppPackageName: config.androidAppPackageName,
     androidAppSha256CertFingerprints: config.androidAppSha256CertFingerprints,
     inviteFallbackDownloadUrl: config.inviteFallbackDownloadUrl,
-    appPublicName: config.appPublicName
+    appPublicName: config.appPublicName,
+    aiProviderManager
   });
 
   const shutdown = async (signal: string): Promise<void> => {

@@ -27,9 +27,10 @@ val apiBaseUrl = configValue("LUNARA_API_BASE_URL", "http://10.0.2.2:8080")
 val supabaseUrl = configValue("LUNARA_SUPABASE_URL", "http://10.0.2.2:8081")
 val supabaseAnonKey = configValue("LUNARA_SUPABASE_ANON_KEY", "local-dev-anon-key")
 val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara.app")
+val sentryDsn = configValue("LUNARA_SENTRY_DSN", "")
 
 val ciVersionCode = configValue("LUNARA_VERSION_CODE", "6").toIntOrNull() ?: 6
-val ciVersionName = configValue("LUNARA_VERSION_NAME", "1.5.0")
+val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.0.0")
 
 val releaseKeystorePath = configValue("LUNARA_KEYSTORE_PATH", "")
 val releaseKeystorePassword = configValue("LUNARA_KEYSTORE_PASSWORD", "")
@@ -59,6 +60,7 @@ android {
         buildConfigField("String", "SUPABASE_URL", "\"${escapeBuildConfig(supabaseUrl)}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${escapeBuildConfig(supabaseAnonKey)}\"")
         buildConfigField("String", "APP_LINK_HOST", "\"${escapeBuildConfig(appLinkHost)}\"")
+        buildConfigField("String", "SENTRY_DSN", "\"${escapeBuildConfig(sentryDsn)}\"")
 
         manifestPlaceholders["appLinkHost"] = appLinkHost
     }
@@ -125,6 +127,8 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.sentry:sentry-android:7.22.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

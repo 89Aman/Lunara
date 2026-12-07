@@ -13,6 +13,8 @@ export interface WellnessArticle {
   source: string;
   category: string;
   url: string;
+  imageUrl: string;
+  readTimeMinutes: number;
 }
 
 export interface WellnessFeed {
@@ -70,34 +72,72 @@ const WELLNESS_FEED: WellnessFeed = {
     {
       id: 'art-who-menstrual',
       title: 'Menstrual health and cycle literacy',
-      summary: 'World Health Organization overview on menstrual health, hygiene, and understanding normal cycle variation.',
+      summary: 'World Health Organization overview on menstrual health, cycle tracking, and understanding normal variation.',
       source: 'WHO',
-      category: 'Cycle Health',
-      url: 'https://www.who.int/news-room/fact-sheets'
+      category: 'Menstrual Health',
+      url: 'https://www.who.int/news-room/fact-sheets',
+      imageUrl: 'https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 4
     },
     {
-      id: 'art-acog-period',
+      id: 'art-womenshealth-hormones',
+      title: 'How hormones shift across your cycle',
+      summary: 'Clear breakdown of estrogen and progesterone patterns across menstrual, follicular, ovulation, and luteal phases.',
+      source: 'Office on Women\'s Health',
+      category: 'Hormonal Changes',
+      url: 'https://womenshealth.gov/menstrual-cycle/your-menstrual-cycle',
+      imageUrl: 'https://images.unsplash.com/photo-1506126613408-eca07ce68773?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 5
+    },
+    {
+      id: 'art-nutrition-iron',
+      title: 'Iron, magnesium, and cycle-steady nutrition',
+      summary: 'Practical ways to replenish iron, hydration, and key micronutrients before and during your period.',
+      source: 'NIH',
+      category: 'Nutrition',
+      url: 'https://ods.od.nih.gov/factsheets/Iron-Consumer/',
+      imageUrl: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 4
+    },
+    {
+      id: 'art-acog-symptoms',
       title: 'Managing period cramps and pelvic comfort',
       summary: 'Evidence-based guidance from OB-GYNs on relieving dysmenorrhea and knowing when to consult a clinician.',
       source: 'ACOG',
-      category: 'Symptom Care',
-      url: 'https://www.acog.org/womens-health/faqs/dysmenorrhea-painful-periods'
+      category: 'Symptoms',
+      url: 'https://www.acog.org/womens-health/faqs/dysmenorrhea-painful-periods',
+      imageUrl: 'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 5
     },
     {
-      id: 'art-womenshealth-cycle',
-      title: 'Your menstrual cycle phases explained',
-      summary: 'Clear breakdown of menstrual, follicular, ovulation, and luteal phases and how hormones shift across the month.',
-      source: 'Office on Women\'s Health',
-      category: 'Education',
-      url: 'https://womenshealth.gov/menstrual-cycle/your-menstrual-cycle'
-    },
-    {
-      id: 'art-nih-sleep',
-      title: 'Sleep, stress, and hormonal balance',
-      summary: 'How consistent sleep schedules and stress reduction support steadier cycles and mood.',
+      id: 'art-nih-lifestyle',
+      title: 'Sleep, stress, and cycle steadiness',
+      summary: 'How consistent sleep schedules, gentle movement, and stress reduction support steadier cycles and mood.',
       source: 'NIH',
-      category: 'Wellness',
-      url: 'https://www.nichd.nih.gov/health/topics/menstruation'
+      category: 'Lifestyle',
+      url: 'https://www.nichd.nih.gov/health/topics/menstruation',
+      imageUrl: 'https://images.unsplash.com/photo-1515377905703-c4788e51af15?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 4
+    },
+    {
+      id: 'art-cdc-hygiene',
+      title: 'Safe period care and daily hygiene',
+      summary: 'Practical hygiene habits for pads, tampons, and menstrual cups, plus signs that warrant a medical check.',
+      source: 'CDC',
+      category: 'Hygiene',
+      url: 'https://www.cdc.gov/hygiene/personal-hygiene/menstrual.html',
+      imageUrl: 'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 3
+    },
+    {
+      id: 'art-acog-reproductive',
+      title: 'Understanding irregular cycles and when to check in',
+      summary: 'Overview of common reasons cycles shift, what routine checkups cover, and questions to bring to your clinician.',
+      source: 'ACOG',
+      category: 'General Reproductive Health',
+      url: 'https://www.acog.org/womens-health/faqs/abnormal-uterine-bleeding',
+      imageUrl: 'https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=900&q=80',
+      readTimeMinutes: 6
     }
   ],
   suggestions: [
