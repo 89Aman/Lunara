@@ -144,7 +144,9 @@ jobs:
 
       - name: Run Android unit tests
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Decode release keystore (if configured)
         if: github.event_name == 'push' && steps.meta.outputs.build_kind == 'release'
