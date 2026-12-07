@@ -350,6 +350,7 @@ fun CalendarScreen(
                                             CalendarDayCell(
                                                 date = date,
                                                 phase = phase,
+                                                flowCode = dayLog?.flow ?: 0,
                                                 isSelected = isSelected,
                                                 isToday = isToday,
                                                 hasSpotting = dayLog?.flow == FlowLevel.SPOTTING.code,
@@ -377,8 +378,16 @@ fun CalendarScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         LegendItem(
-                            label = "Confirmed period",
+                            label = "Light flow",
+                            fillColor = Color(0xFFF09BB0)
+                        )
+                        LegendItem(
+                            label = "Medium / Period",
                             fillColor = LunaraColors.PeriodRose
+                        )
+                        LegendItem(
+                            label = "Heavy flow",
+                            fillColor = Color(0xFF821432)
                         )
                         LegendItem(
                             label = "Predicted period",
@@ -664,6 +673,7 @@ private fun SelectedDayInsightCard(
 private fun CalendarDayCell(
     date: LocalDate,
     phase: CyclePhase,
+    flowCode: Int = 0,
     isSelected: Boolean,
     isToday: Boolean,
     hasSpotting: Boolean = false,
@@ -682,18 +692,33 @@ private fun CalendarDayCell(
             CyclePhase.LUTEAL -> append(", luteal phase")
             CyclePhase.NONE -> Unit
         }
+        if (flowCode > 0) {
+            append(", ${FlowLevel.fromCode(flowCode).label.lowercase(Locale.getDefault())} flow")
+        }
     }
 
-    val targetBgColor = when (phase) {
-        CyclePhase.CONFIRMED_PERIOD -> LunaraColors.PeriodRose
-        CyclePhase.PREDICTED_PERIOD -> LunaraColors.PredictedRoseTint
-        CyclePhase.HIGH_PREGNANCY_CHANCE -> LunaraColors.CareSageTint
-        CyclePhase.FOLLICULAR -> LunaraColors.IndigoTint
-        CyclePhase.LUTEAL -> LunaraColors.LunarGold.copy(alpha = 0.55f)
-        CyclePhase.NONE -> if (isSelected) LunaraColors.IndigoTint else Color.Transparent
+    val hasFlowBleed = flowCode >= FlowLevel.LIGHT.code
+    val isRedPeriodCell = phase == CyclePhase.CONFIRMED_PERIOD || hasFlowBleed
+
+    val targetBgColor = when {
+        isRedPeriodCell -> when (flowCode) {
+            FlowLevel.HEAVY.code -> Color(0xFF821432)
+            FlowLevel.MEDIUM.code -> LunaraColors.PeriodRose
+            FlowLevel.LIGHT.code -> Color(0xFFF09BB0)
+            FlowLevel.SPOTTING.code -> Color(0xFFFAD4DE)
+            else -> LunaraColors.PeriodRose
+        }
+        phase == CyclePhase.PREDICTED_PERIOD -> LunaraColors.PredictedRoseTint
+        phase == CyclePhase.HIGH_PREGNANCY_CHANCE -> LunaraColors.CareSageTint
+        phase == CyclePhase.FOLLICULAR -> LunaraColors.IndigoTint
+        phase == CyclePhase.LUTEAL -> LunaraColors.LunarGold.copy(alpha = 0.55f)
+        else -> if (isSelected) LunaraColors.IndigoTint else Color.Transparent
     }
     val targetTextColor = when {
-        phase == CyclePhase.CONFIRMED_PERIOD -> Color.White
+        isRedPeriodCell -> when (flowCode) {
+            FlowLevel.LIGHT.code, FlowLevel.SPOTTING.code -> Color(0xFF4A1020)
+            else -> Color.White
+        }
         phase == CyclePhase.HIGH_PREGNANCY_CHANCE -> LunaraColors.CareSage
         isSelected -> LunaraColors.IndigoDeep
         else -> LunaraColors.InkPrimary

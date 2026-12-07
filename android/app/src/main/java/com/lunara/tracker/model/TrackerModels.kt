@@ -262,7 +262,8 @@ data class AppPreferences(
     val shakeToFeedbackEnabled: Boolean = true,
     val irregularMode: Boolean = false,
     val appLockEnabled: Boolean = false,
-    val biometricsEnabled: Boolean = false
+    val biometricsEnabled: Boolean = false,
+    val experimentalMode: Boolean = false
 )
 
 @Serializable

@@ -108,6 +108,7 @@ import com.lunara.tracker.ui.components.CapturedScreenshot
 import com.lunara.tracker.ui.components.CycleVisualStage
 import com.lunara.tracker.ui.components.DailyCheckInSheet
 import com.lunara.tracker.ui.components.FeedbackSheet
+import com.lunara.tracker.ui.components.InAppBrowserSheet
 import com.lunara.tracker.ui.components.InsightsSheet
 import com.lunara.tracker.ui.components.LaunchChimePlayer
 import com.lunara.tracker.ui.components.LegalDocsSheet
@@ -156,6 +157,8 @@ fun LunaraApp(
     var feedbackScreenshot by remember { mutableStateOf<CapturedScreenshot?>(null) }
     var biometricError by remember { mutableStateOf<String?>(null) }
     var suppressNextAutoLock by remember { mutableStateOf(false) }
+    var browserTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -245,6 +248,7 @@ fun LunaraApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.applyPendingLauncherIcon()
                 if (suppressNextAutoLock) {
                     suppressNextAutoLock = false
                 } else {
@@ -454,6 +458,10 @@ fun LunaraApp(
                                     onLeavePartnerShare = viewModel::leavePartnerShare,
                                     onInviteCopied = {
                                         viewModel.clearDisplayedInviteToken()
+                                    },
+                                    onOpenExternalUrl = { title, url ->
+                                        browserTitle = title
+                                        browserUrl = url
                                     }
                                 )
 
@@ -463,7 +471,11 @@ fun LunaraApp(
                                     onSaveProfile = viewModel::saveProfile,
                                     horoscopeLoading = uiState.horoscopeLoading,
                                     wellnessFeed = uiState.wellnessFeed,
-                                    currentPhase = currentPhase
+                                    currentPhase = currentPhase,
+                                    onOpenArticle = { title, url ->
+                                        browserTitle = title
+                                        browserUrl = url
+                                    }
                                 )
                             }
                         }
@@ -620,6 +632,18 @@ fun LunaraApp(
                 if (showLegalDocs) {
                     LegalDocsSheet(
                         onDismiss = { showLegalDocs = false }
+                    )
+                }
+
+                val activeBrowserUrl = browserUrl
+                if (activeBrowserUrl != null) {
+                    InAppBrowserSheet(
+                        title = browserTitle ?: "Article",
+                        url = activeBrowserUrl,
+                        onDismiss = {
+                            browserUrl = null
+                            browserTitle = null
+                        }
                     )
                 }
 

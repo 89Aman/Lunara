@@ -73,7 +73,8 @@ fun CosmosScreen(
     modifier: Modifier = Modifier,
     horoscopeLoading: Boolean = false,
     wellnessFeed: WellnessFeed = WellnessEngine.defaultFeed,
-    currentPhase: CyclePhase = CyclePhase.NONE
+    currentPhase: CyclePhase = CyclePhase.NONE,
+    onOpenArticle: ((title: String, url: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var quizOpen by rememberSaveable { mutableStateOf(false) }
@@ -153,9 +154,13 @@ fun CosmosScreen(
         item {
             WomensHealthNewsCard(
                 articles = wellnessFeed.articles,
-                onOpenArticle = { url ->
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                onOpenArticle = { title, url ->
+                    if (onOpenArticle != null) {
+                        onOpenArticle(title, url)
+                    } else {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
                     }
                 }
             )
@@ -564,7 +569,7 @@ private fun CaringTipsCard(
 @Composable
 private fun WomensHealthNewsCard(
     articles: List<WellnessArticle>,
-    onOpenArticle: (String) -> Unit
+    onOpenArticle: (title: String, url: String) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -587,7 +592,7 @@ private fun WomensHealthNewsCard(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenArticle(article.url) }
+                        .clickable { onOpenArticle(article.title, article.url) }
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),

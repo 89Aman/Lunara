@@ -1550,10 +1550,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             predictedStartIso = state.forecast.predictedStartOn,
             irregularMode = state.effectiveIrregularMode
         )
-        AppIconManager.syncLauncherIcon(
-            context = getApplication(),
+        AppIconManager.scheduleIconSync(
             isPeriodActive = state.openPeriod != null
         )
+    }
+
+    fun applyPendingLauncherIcon() {
+        AppIconManager.applyPendingIconIfNeeded(getApplication())
     }
 
     fun dismissBanner() {
@@ -1590,8 +1593,9 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
         fun extractTokenFromText(raw: String): String {
             val trimmed = raw.trim()
-            if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("lunara://")) {
-                val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
+            val uriMatch = Regex("""(?:https?|lunara)://\S+""").find(trimmed)?.value
+            if (uriMatch != null) {
+                val parsed = runCatching { Uri.parse(uriMatch) }.getOrNull()
                 if (parsed != null) {
                     extractInviteToken(parsed)?.let { return it }
                 }

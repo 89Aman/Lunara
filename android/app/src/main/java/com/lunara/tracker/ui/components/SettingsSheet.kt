@@ -250,6 +250,15 @@ fun SettingsSheet(
                         }
                     )
 
+                    PreferenceToggleRow(
+                        title = "Experimental mode (Beta)",
+                        subtitle = "Opt in to test upcoming Lunara beta features early",
+                        checked = appPreferences.experimentalMode,
+                        onCheckedChange = { checked ->
+                            onUpdatePreferences(appPreferences.copy(experimentalMode = checked))
+                        }
+                    )
+
                     OutlinedButton(
                         onClick = onOpenFeedback,
                         modifier = Modifier.fillMaxWidth(),

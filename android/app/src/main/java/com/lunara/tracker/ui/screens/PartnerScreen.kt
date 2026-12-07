@@ -52,7 +52,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.model.CareProduct
 import com.lunara.tracker.model.PartnerForecast
@@ -86,6 +85,7 @@ fun PartnerScreen(
     onRefreshPartnerView: () -> Unit,
     onLeavePartnerShare: () -> Unit,
     onInviteCopied: () -> Unit,
+    onOpenExternalUrl: ((title: String, url: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -315,12 +315,8 @@ fun PartnerScreen(
 
                         val inviteToken = uiState.lastCreatedInviteToken
                         if (inviteToken != null) {
-                            val appLinkHost = BuildConfig.APP_LINK_HOST.trim()
-                            val inviteUrl = if (appLinkHost.isBlank() || appLinkHost.endsWith(".run.app", ignoreCase = true)) {
-                                "lunara://invite?token=$inviteToken"
-                            } else {
-                                "https://$appLinkHost/invite?token=$inviteToken"
-                            }
+                            val inviteUrl = "lunara://invite?token=$inviteToken"
+                            val shareMessage = "Join me on Lunara (expires in 24h):\n$inviteUrl\n\nOr paste this invite code in the Lunara app:\n$inviteToken"
                             Surface(
                                 color = LunaraColors.IndigoTint,
                                 shape = RoundedCornerShape(14.dp),
@@ -331,7 +327,7 @@ fun PartnerScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "Single-display invite link (expires in 24h)",
+                                        text = "Single-display invite (expires in 24h)",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = LunaraColors.IndigoDeep
                                     )
@@ -345,7 +341,7 @@ fun PartnerScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         OutlinedButton(
                                             onClick = {
-                                                copyToClipboard(context, inviteUrl)
+                                                copyToClipboard(context, inviteToken)
                                                 onInviteCopied()
                                             },
                                             modifier = Modifier.weight(1f),
@@ -353,10 +349,10 @@ fun PartnerScreen(
                                         ) {
                                             Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.size(6.dp))
-                                            Text("Copy Link")
+                                            Text("Copy Code")
                                         }
                                         Button(
-                                            onClick = { shareText(context, "Join me on Lunara: $inviteUrl") },
+                                            onClick = { shareText(context, shareMessage) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(20.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
@@ -582,7 +578,13 @@ fun PartnerScreen(
                                 care.products.take(4).forEach { product ->
                                     CareProductCard(
                                         product = product,
-                                        onOpenBlinkit = { openExternalUrl(context, product.url) }
+                                        onOpenBlinkit = {
+                                            if (onOpenExternalUrl != null) {
+                                                onOpenExternalUrl(product.name, product.url)
+                                            } else {
+                                                openExternalUrl(context, product.url)
+                                            }
+                                        }
                                     )
                                 }
                             } else {

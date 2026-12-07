@@ -8,6 +8,7 @@ import com.lunara.tracker.data.HttpTransport
 import com.lunara.tracker.data.LunaraApiClient
 import com.lunara.tracker.domain.CycleInsightsEngine
 import com.lunara.tracker.domain.InsightPhase
+import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.DailyLogRecord
 import com.lunara.tracker.model.FlowLevel
 import com.lunara.tracker.model.MoodBit
@@ -17,6 +18,7 @@ import com.lunara.tracker.model.PeriodRecord
 import com.lunara.tracker.model.SymptomBit
 import com.lunara.tracker.notifications.NotificationCopyEngine
 import com.lunara.tracker.notifications.NotificationKind
+import com.lunara.tracker.ui.components.AppIconManager
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -245,5 +247,16 @@ class V150FeaturesTest {
         val updated = (settingsRes as ApiResult.Success).data
         assertTrue(updated.onboarding.irregularMode)
         assertEquals(9L, updated.syncVersion)
+    }
+
+    @Test
+    fun appIconSyncIsDeferredAndExperimentalModeDefaultsOff() {
+        AppIconManager.scheduleIconSync(true)
+        assertTrue(AppIconManager.hasPendingSync())
+
+        val defaults = AppPreferences()
+        assertFalse(defaults.experimentalMode)
+        val beta = defaults.copy(experimentalMode = true)
+        assertTrue(beta.experimentalMode)
     }
 }
