@@ -1,7 +1,9 @@
 package com.lunara.tracker.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 data class AuthSession(
     val accessToken: String,
@@ -14,6 +16,7 @@ data class AuthSession(
         nowEpochSeconds + skewSeconds >= expiresAtEpochSeconds
 }
 
+@Immutable
 @Serializable
 data class OnboardingState(
     val completed: Boolean = false,
@@ -91,6 +94,7 @@ enum class SymptomBit(val bit: Int, val label: String) {
     }
 }
 
+@Immutable
 @Serializable
 data class DailyLogRecord(
     val logDate: String,
@@ -129,6 +133,7 @@ data class AppLockConfig(
         get() = pinHash.isNotBlank() && saltBase64.isNotBlank()
 }
 
+@Immutable
 @Serializable
 data class PeriodRecord(
     val id: String,
@@ -139,6 +144,7 @@ data class PeriodRecord(
     val deleted: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class OwnerForecast(
     val status: String,
@@ -157,6 +163,7 @@ data class OwnerForecast(
     val isReady: Boolean get() = status == "ready" && predictedStartOn != null
 }
 
+@Immutable
 @Serializable
 data class PartnerForecast(
     val status: String,
@@ -174,6 +181,7 @@ data class PartnerForecast(
     val isReady: Boolean get() = status == "ready" && predictedStartOn != null
 }
 
+@Immutable
 @Serializable
 data class ShareRecord(
     val id: String,
@@ -189,6 +197,7 @@ data class ShareRecord(
     val isActive: Boolean get() = partnerId != null && revokedAt == null
 }
 
+@Immutable
 @Serializable
 data class CareProduct(
     val id: String,
@@ -248,6 +257,7 @@ data class OwnerBootstrap(
     val shares: List<ShareRecord> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class AppPreferences(
     val preferredCycleLength: Int = 28,
@@ -267,6 +277,7 @@ data class AppPreferences(
     val lumiShareCycleData: Boolean = true
 )
 
+@Immutable
 @Serializable
 data class WellnessTip(
     val id: String,
@@ -276,6 +287,7 @@ data class WellnessTip(
     val tag: String
 )
 
+@Immutable
 @Serializable
 data class WellnessArticle(
     val id: String,
@@ -288,6 +300,7 @@ data class WellnessArticle(
     val readTimeMinutes: Int = 3
 )
 
+@Immutable
 @Serializable
 data class LumiChatMessage(
     val id: String,
@@ -358,6 +371,7 @@ data class FeedbackReceipt(
     val hasScreenshot: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class UserProfile(
     val name: String = "",
