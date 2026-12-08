@@ -82,7 +82,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -368,6 +370,7 @@ fun LunaraApp(
                 }
                 val lumiCycleStage = CycleVisualStage.fromPhase(currentPhase)
 
+                val tabStateHolder = rememberSaveableStateHolder()
                 Scaffold(
                     containerColor = LunaraColors.MoonCream,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -414,6 +417,7 @@ fun LunaraApp(
                             },
                             label = "lunara_tab_transition"
                         ) { tab ->
+                            tabStateHolder.SaveableStateProvider(tab) {
                             when (tab) {
                                 LunaraTab.TODAY -> TodayScreen(
                                     uiState = uiState,
@@ -425,6 +429,7 @@ fun LunaraApp(
                                     onRefresh = viewModel::refreshOwnerData,
                                     onOpenSettings = { showSettings = true },
                                     onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
+                                    onQuickLogToday = viewModel::quickLogToday,
                                     onOpenInsights = { showInsights = true },
                                     onOpenCalendar = { activeTab = LunaraTab.CALENDAR },
                                     onTalkWithLumi = {
@@ -477,6 +482,7 @@ fun LunaraApp(
                                         browserUrl = url
                                     }
                                 )
+                            }
                             }
                         }
                     }
@@ -778,7 +784,7 @@ private fun LunaraPillBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (layout.isCompact) 4.dp else 8.dp, vertical = 4.dp),
+                    .padding(horizontal = if (layout.isCompact) 2.dp else 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -795,7 +801,7 @@ private fun LunaraPillBottomBar(
                 }
 
                 // Spacer under the raised center Lumi medallion
-                Spacer(modifier = Modifier.size(width = if (layout.isCompact) 54.dp else 64.dp, height = 40.dp))
+                Spacer(modifier = Modifier.size(width = if (layout.isCompact) 50.dp else 56.dp, height = 40.dp))
 
                 rightTabs.forEach { tab ->
                     ThinNavTabItem(
@@ -875,7 +881,7 @@ private fun ThinNavTabItem(
                 role = Role.Tab,
                 onClick = onClick
             )
-            .padding(horizontal = 4.dp, vertical = 5.dp),
+            .padding(horizontal = 2.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -888,6 +894,7 @@ private fun ThinNavTabItem(
         Text(
             text = tab.label,
             style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = contentColor,

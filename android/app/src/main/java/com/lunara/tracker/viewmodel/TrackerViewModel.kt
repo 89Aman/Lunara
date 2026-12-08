@@ -868,6 +868,30 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun quickLogToday(flowCode: Int? = null, toggleCramps: Boolean = false) {
+        val todayIso = _uiState.value.today.toString()
+        val existing = _uiState.value.dailyLogs.firstOrNull { it.logDate == todayIso && !it.deleted }
+        val currentFlow = existing?.flow ?: 0
+        val currentSymptoms = existing?.symptomMask ?: 0
+        val nextFlow = if (flowCode != null) {
+            if (currentFlow == flowCode) 0 else flowCode
+        } else {
+            currentFlow
+        }
+        val crampMask = com.lunara.tracker.model.SymptomBit.CRAMPS.mask
+        val nextSymptoms = if (toggleCramps) currentSymptoms xor crampMask else currentSymptoms
+        upsertDailyLog(
+            logDate = todayIso,
+            flow = nextFlow,
+            pain = existing?.pain ?: 0,
+            moodMask = existing?.moodMask ?: 0,
+            symptomMask = nextSymptoms,
+            customTags = existing?.customTags ?: emptyList(),
+            note = existing?.note,
+            deleted = false
+        )
+    }
+
     fun setIrregularMode(enabled: Boolean) {
         viewModelScope.launch {
             val nextPrefs = _uiState.value.appPreferences.copy(irregularMode = enabled)
@@ -1050,8 +1074,16 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateShare(shareId: String, showWindow: Boolean, showCare: Boolean, supportRequest: String?) {
+        val previousShares = _uiState.value.shares
+        val optimisticShares = previousShares.map { s ->
+            if (s.id == shareId) {
+                s.copy(showWindow = showWindow, showCare = showCare, supportRequest = supportRequest)
+            } else {
+                s
+            }
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(syncLoading = true, syncError = null) }
+            _uiState.update { it.copy(shares = optimisticShares, syncError = null) }
             when (val res = withValidToken {
                 apiClient.updateShare(it, shareId, showWindow, showCare, supportRequest)
             }) {
@@ -1064,10 +1096,11 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                             statusBanner = "Share permissions updated"
                         )
                     }
+                    persistOwnerCache()
                 }
-                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                else -> _uiState.update { it.copy(syncLoading = false) }
+                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = res.message) }
+                else -> _uiState.update { it.copy(syncLoading = false, shares = previousShares) }
             }
         }
     }
@@ -1076,7 +1109,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(syncLoading = true, syncError = null) }
             when (val res = withValidToken { apiClient.revokeShare(it, shareId) }) {
-                is ApiResult.Success -> {
+                is ApiResult.Success, is ApiResult.NotFound -> {
                     _uiState.update {
                         it.copy(
                             syncLoading = false,
@@ -1085,6 +1118,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                             statusBanner = "Sharing stopped"
                         )
                     }
+                    persistOwnerCache()
                 }
                 is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
                 is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }

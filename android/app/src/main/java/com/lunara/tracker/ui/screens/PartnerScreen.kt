@@ -362,6 +362,18 @@ fun PartnerScreen(
                                             Text("Share")
                                         }
                                     }
+                                    uiState.lastCreatedShareId?.let { createdId ->
+                                        TextButton(
+                                            onClick = { onRevokeShare(createdId) },
+                                            enabled = !uiState.syncLoading,
+                                            modifier = Modifier.align(Alignment.End)
+                                        ) {
+                                            Text(
+                                                text = if (uiState.syncLoading) "Cancelling..." else "Cancel Invite",
+                                                color = LunaraColors.PeriodRose
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -412,6 +424,7 @@ fun PartnerScreen(
                         title = "Pending Invites (${pendingShares.size})",
                         shares = pendingShares,
                         isPending = true,
+                        isBusy = uiState.syncLoading,
                         onUpdateShare = onUpdateShare,
                         onRevokeShare = onRevokeShare
                     )
@@ -424,6 +437,7 @@ fun PartnerScreen(
                         title = "Active Partner Connections (${activeShares.size})",
                         shares = activeShares,
                         isPending = false,
+                        isBusy = uiState.syncLoading,
                         onUpdateShare = onUpdateShare,
                         onRevokeShare = onRevokeShare
                     )
@@ -494,7 +508,20 @@ fun PartnerScreen(
                                 value = inviteInput,
                                 onValueChange = { inviteInput = it },
                                 label = { Text("Paste invite link or code") },
-                                placeholder = { Text("https://.../invite?token=...") },
+                                placeholder = { Text("lunara://invite?token=...") },
+                                trailingIcon = {
+                                    TextButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                            if (!clip.isNullOrEmpty()) {
+                                                inviteInput = clip
+                                            }
+                                        }
+                                    ) {
+                                        Text("Paste", color = LunaraColors.IndigoNight)
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -667,6 +694,7 @@ private fun ShareListCard(
     title: String,
     shares: List<ShareRecord>,
     isPending: Boolean,
+    isBusy: Boolean,
     onUpdateShare: (shareId: String, showWindow: Boolean, showCare: Boolean, supportRequest: String?) -> Unit,
     onRevokeShare: (shareId: String) -> Unit
 ) {
@@ -724,12 +752,18 @@ private fun ShareListCard(
                         )
                         OutlinedButton(
                             onClick = { onRevokeShare(share.id) },
+                            enabled = !isBusy,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
                             border = BorderStroke(1.dp, LunaraColors.PeriodRose)
                         ) {
                             Text(
-                                text = if (isPending) "Cancel Invite" else "Stop Sharing",
+                                text = when {
+                                    isBusy && isPending -> "Cancelling..."
+                                    isBusy -> "Stopping..."
+                                    isPending -> "Cancel Invite"
+                                    else -> "Stop Sharing"
+                                },
                                 color = LunaraColors.PeriodRose
                             )
                         }

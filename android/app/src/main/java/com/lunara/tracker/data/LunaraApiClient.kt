@@ -158,11 +158,13 @@ class LunaraApiClient(
     private val baseUrl: String
         get() = apiBaseUrl.trimEnd('/')
 
-    private fun headers(accessToken: String): Map<String, String> = mapOf(
-        "Authorization" to "Bearer $accessToken",
-        "Accept" to "application/json",
-        "Content-Type" to "application/json; charset=utf-8"
-    )
+    private fun headers(accessToken: String, hasBody: Boolean): Map<String, String> = buildMap {
+        put("Authorization", "Bearer $accessToken")
+        put("Accept", "application/json")
+        if (hasBody) {
+            put("Content-Type", "application/json; charset=utf-8")
+        }
+    }
 
     suspend fun getBootstrap(
         accessToken: String,
@@ -478,7 +480,7 @@ class LunaraApiClient(
                 HttpRequest(
                     method = method,
                     url = "$baseUrl$path",
-                    headers = headers(accessToken) + extraHeaders,
+                    headers = headers(accessToken, body != null) + extraHeaders,
                     body = body,
                     readTimeoutMs = readTimeoutMs
                 )

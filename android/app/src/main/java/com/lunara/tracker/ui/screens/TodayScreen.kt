@@ -107,6 +107,7 @@ fun TodayScreen(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDailyCheckIn: (LocalDate) -> Unit = {},
+    onQuickLogToday: (flowCode: Int?, toggleCramps: Boolean) -> Unit = { _, _ -> },
     onOpenInsights: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
     onTalkWithLumi: () -> Unit = {},
@@ -330,7 +331,7 @@ fun TodayScreen(
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
                                     Text(
-                                        text = "Log Period Start",
+                                        text = "Log Period",
                                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -364,6 +365,57 @@ fun TodayScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+
+                        // 1-tap quick check-in chips
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val currentFlow = todayLog?.flow ?: 0
+                            val hasCramps = ((todayLog?.symptomMask ?: 0) and com.lunara.tracker.model.SymptomBit.CRAMPS.mask) != 0
+                            val quickChips = listOf(
+                                Triple("Light", currentFlow == com.lunara.tracker.model.FlowLevel.LIGHT.code) {
+                                    onQuickLogToday(com.lunara.tracker.model.FlowLevel.LIGHT.code, false)
+                                },
+                                Triple("Medium", currentFlow == com.lunara.tracker.model.FlowLevel.MEDIUM.code) {
+                                    onQuickLogToday(com.lunara.tracker.model.FlowLevel.MEDIUM.code, false)
+                                },
+                                Triple("Heavy", currentFlow == com.lunara.tracker.model.FlowLevel.HEAVY.code) {
+                                    onQuickLogToday(com.lunara.tracker.model.FlowLevel.HEAVY.code, false)
+                                },
+                                Triple("Cramps", hasCramps) {
+                                    onQuickLogToday(null, true)
+                                }
+                            )
+                            quickChips.forEach { (label, active, action) ->
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        action()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (active) LunaraColors.PeriodRoseTint else LunaraColors.SurfaceSubtle,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (active) LunaraColors.PeriodRose.copy(alpha = 0.55f) else LunaraColors.OutlineSoft
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (active) LunaraColors.PeriodRose else LunaraColors.InkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -432,7 +484,7 @@ fun TodayScreen(
                                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                             ) {
                                 Text(
-                                    text = "No confirmed periods logged yet. Tap Log Period Start or Log past date to begin.",
+                                    text = "No confirmed periods logged yet. Tap Log Period or Log past date to begin.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = LunaraColors.InkSecondary,
                                     modifier = Modifier.padding(18.dp)
@@ -507,7 +559,7 @@ private fun DelayedPeriodCheckInCard(
                     border = BorderStroke(1.dp, LunaraColors.PeriodRose.copy(alpha = 0.45f))
                 ) {
                     Text(
-                        text = "Log period start",
+                        text = "Log period",
                         style = MaterialTheme.typography.labelMedium,
                         color = LunaraColors.PeriodRose,
                         maxLines = 1,
