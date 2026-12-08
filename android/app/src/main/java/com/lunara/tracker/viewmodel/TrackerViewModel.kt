@@ -82,6 +82,7 @@ data class TrackerUiState(
     val shares: List<ShareRecord> = emptyList(),
     val lastCreatedInviteToken: String? = null,
     val lastCreatedShareId: String? = null,
+    val revokingShareId: String? = null,
     val syncLoading: Boolean = false,
     val syncError: String? = null,
     val conflictNotice: ConflictNotice? = null,
@@ -146,8 +147,51 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<TrackerUiState> = _uiState.asStateFlow()
 
     init {
+        observeUiErrors()
         restoreLocalPreferencesAndProfile()
         restoreSession()
+    }
+
+    private fun observeUiErrors() {
+        viewModelScope.launch(LunaraErrorReporter.coroutineExceptionHandler("ui_error_observer")) {
+            var lastAuth: String? = null
+            var lastOnboarding: String? = null
+            var lastSync: String? = null
+            var lastPartner: String? = null
+            var lastFeedback: String? = null
+            var lastLumi: String? = null
+            uiState.collect { state ->
+                if (state.authError != null && state.authError != lastAuth) {
+                    LunaraErrorReporter.reportUiError("auth", "sign_in", state.authError)
+                }
+                lastAuth = state.authError
+
+                if (state.onboardingError != null && state.onboardingError != lastOnboarding) {
+                    LunaraErrorReporter.reportUiError("onboarding", "setup", state.onboardingError)
+                }
+                lastOnboarding = state.onboardingError
+
+                if (state.syncError != null && state.syncError != lastSync) {
+                    LunaraErrorReporter.reportUiError("app", "sync", state.syncError)
+                }
+                lastSync = state.syncError
+
+                if (state.partnerError != null && state.partnerError != lastPartner) {
+                    LunaraErrorReporter.reportUiError("partner", "sharing", state.partnerError)
+                }
+                lastPartner = state.partnerError
+
+                if (state.feedbackError != null && state.feedbackError != lastFeedback) {
+                    LunaraErrorReporter.reportUiError("feedback", "submit", state.feedbackError)
+                }
+                lastFeedback = state.feedbackError
+
+                if (state.lumiError != null && state.lumiError != lastLumi) {
+                    LunaraErrorReporter.reportUiError("lumi", "chat", state.lumiError)
+                }
+                lastLumi = state.lumiError
+            }
+        }
     }
 
     private fun restoreLocalPreferencesAndProfile() {
@@ -1075,14 +1119,14 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                             shares = listOf(created.share) + it.shares.filterNot { s -> s.id == created.share.id },
                             lastCreatedInviteToken = created.inviteToken,
                             lastCreatedShareId = created.share.id,
-                            statusBanner = "24-hour invite created"
+                            statusBanner = "Invite created"
                         )
                     }
                 }
-                is ApiResult.RateLimited -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                is ApiResult.RateLimited -> _uiState.update { it.copy(syncLoading = false, syncError = "Too many invites. Wait a moment and try again.") }
                 is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                else -> _uiState.update { it.copy(syncLoading = false) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = "Could not create invite. Please try again.") }
+                else -> _uiState.update { it.copy(syncLoading = false, syncError = "Could not create invite. Please try again.") }
             }
         }
     }
@@ -1107,36 +1151,53 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                         it.copy(
                             syncLoading = false,
                             shares = it.shares.map { s -> if (s.id == updated.id) updated else s },
-                            statusBanner = "Share permissions updated"
+                            statusBanner = "Sharing updated"
                         )
                     }
                     persistOwnerCache()
                 }
                 is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = res.message) }
-                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = res.message) }
+                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = "Could not update sharing. Please try again.") }
                 else -> _uiState.update { it.copy(syncLoading = false, shares = previousShares) }
             }
         }
     }
 
     fun revokeShare(shareId: String) {
+        val wasPending = _uiState.value.shares.firstOrNull { it.id == shareId }?.isPending == true
         viewModelScope.launch {
-            _uiState.update { it.copy(syncLoading = true, syncError = null) }
+            _uiState.update { it.copy(syncLoading = true, revokingShareId = shareId, syncError = null) }
             when (val res = withValidToken { apiClient.revokeShare(it, shareId) }) {
                 is ApiResult.Success, is ApiResult.NotFound -> {
                     _uiState.update {
                         it.copy(
                             syncLoading = false,
+                            revokingShareId = null,
                             shares = it.shares.filterNot { s -> s.id == shareId },
                             lastCreatedInviteToken = if (it.lastCreatedShareId == shareId) null else it.lastCreatedInviteToken,
-                            statusBanner = "Sharing stopped"
+                            lastCreatedShareId = if (it.lastCreatedShareId == shareId) null else it.lastCreatedShareId,
+                            statusBanner = if (wasPending) "Invite cancelled" else "Sharing stopped"
                         )
                     }
                     persistOwnerCache()
                 }
-                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                else -> _uiState.update { it.copy(syncLoading = false) }
+                is ApiResult.NetworkError -> _uiState.update {
+                    it.copy(syncLoading = false, revokingShareId = null, syncError = res.message)
+                }
+                is ApiResult.Error -> _uiState.update {
+                    it.copy(
+                        syncLoading = false,
+                        revokingShareId = null,
+                        syncError = if (wasPending) "Could not cancel invite. Please try again." else "Could not stop sharing. Please try again."
+                    )
+                }
+                else -> _uiState.update {
+                    it.copy(
+                        syncLoading = false,
+                        revokingShareId = null,
+                        syncError = if (wasPending) "Could not cancel invite. Please try again." else "Could not stop sharing. Please try again."
+                    )
+                }
             }
         }
     }
@@ -1148,7 +1209,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun redeemInviteToken(rawInput: String) {
         val token = extractTokenFromText(rawInput)
         if (token.length < 16) {
-            _uiState.update { it.copy(partnerError = "Paste a valid invite link or invite token.") }
+            _uiState.update { it.copy(partnerError = "That invite code looks wrong. Check it and try again.") }
             return
         }
 
@@ -1164,7 +1225,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             partnerLoading = false,
-                            partnerError = "Invite expired, revoked, or already claimed. Ask for a new invite."
+                            partnerError = "This invite expired or was already used. Ask for a new one."
                         )
                     }
                 }
@@ -1172,7 +1233,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
                 }
                 is ApiResult.RateLimited -> {
-                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = "Too many tries. Wait a moment and try again.") }
                 }
                 is ApiResult.NetworkError -> {
                     _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
@@ -1181,7 +1242,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
                 }
                 else -> {
-                    _uiState.update { it.copy(partnerLoading = false) }
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = "Could not accept invite. Please try again.") }
                 }
             }
         }
@@ -1200,7 +1261,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                         activePartnerShareId = null,
                         partnerSharedView = null,
                         partnerSharedCare = null,
-                        partnerError = "Shared access was revoked or is no longer available."
+                        partnerError = "Your partner stopped sharing."
                     )
                 }
                 return@launch
@@ -1212,7 +1273,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                         partnerLoading = false,
                         partnerSharedView = null,
                         partnerSharedCare = null,
-                        partnerError = "Offline. Partner data is not stored on this device."
+                        partnerError = "You are offline. Connect to refresh."
                     )
                 }
                 return@launch
@@ -1223,7 +1284,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                         partnerLoading = false,
                         partnerSharedView = null,
                         partnerSharedCare = null,
-                        partnerError = (viewRes as? ApiResult.Error)?.message ?: "Could not load shared view."
+                        partnerError = (viewRes as? ApiResult.Error)?.message ?: "Could not load partner view. Please try again."
                     )
                 }
                 return@launch
@@ -1239,7 +1300,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                             activePartnerShareId = null,
                             partnerSharedView = null,
                             partnerSharedCare = null,
-                            partnerError = "Shared access was revoked or is no longer available."
+                            partnerError = "Your partner stopped sharing."
                         )
                     }
                     return@launch
@@ -1619,7 +1680,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissBanner() {
-        _uiState.update { it.copy(statusBanner = null, syncError = null, conflictNotice = null) }
+        _uiState.update { it.copy(statusBanner = null, syncError = null, partnerError = null, conflictNotice = null) }
     }
 
     private suspend fun persistOwnerCache() {

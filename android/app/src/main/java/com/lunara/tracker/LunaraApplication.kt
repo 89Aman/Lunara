@@ -15,6 +15,8 @@ class LunaraApplication : Application() {
                     options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.2
                     options.isDebug = BuildConfig.DEBUG
                     options.isSendDefaultPii = false
+                    options.isAnrEnabled = true
+                    options.isEnableAutoSessionTracking = true
                     options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                         // Strip email/user PII before sending crash telemetry.
                         event.user = event.user?.apply {

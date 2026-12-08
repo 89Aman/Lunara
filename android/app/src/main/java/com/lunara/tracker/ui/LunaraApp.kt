@@ -2,9 +2,7 @@ package com.lunara.tracker.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,9 +12,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -173,7 +169,6 @@ fun LunaraApp(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val tabShiftPx = with(LocalDensity.current) { 16.dp.roundToPx() }
     val todayListState = rememberLazyListState()
     val calendarListState = rememberLazyListState()
     val biometricsAvailable = remember(context) { AppLockManager.canUseBiometrics(context) }
@@ -405,7 +400,7 @@ fun LunaraApp(
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         LunaraPillBottomBar(
-                            pagerPosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                            pagerPositionProvider = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                             activeTab = activeTab,
                             lumiOpen = showLumiSheet,
                             onSelectTab = { tab ->
@@ -478,6 +473,7 @@ fun LunaraApp(
                                     onInviteCopied = {
                                         viewModel.clearDisplayedInviteToken()
                                     },
+                                    onDismissError = viewModel::dismissBanner,
                                     onOpenExternalUrl = { title, url ->
                                         browserTitle = title
                                         browserUrl = url
@@ -773,7 +769,7 @@ fun LunaraApp(
 
 @Composable
 private fun LunaraPillBottomBar(
-    pagerPosition: Float,
+    pagerPositionProvider: () -> Float,
     activeTab: LunaraTab,
     lumiOpen: Boolean,
     onSelectTab: (LunaraTab) -> Unit
@@ -803,12 +799,15 @@ private fun LunaraPillBottomBar(
             ) {
                 val tabs = LunaraTab.entries
                 val slotWidth = maxWidth / tabs.size
-                val clampedPos = pagerPosition.coerceIn(0f, (tabs.size - 1).toFloat())
+                val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }
+                val maxIndex = (tabs.size - 1).toFloat()
 
-                // Sliding pill indicator synced with HorizontalPager
+                // GPU-layer sliding pill synced with HorizontalPager (zero recomposition per swipe frame)
                 Box(
                     modifier = Modifier
-                        .offset(x = slotWidth * clampedPos)
+                        .graphicsLayer {
+                            translationX = slotWidthPx * pagerPositionProvider().coerceIn(0f, maxIndex)
+                        }
                         .width(slotWidth)
                         .height(46.dp)
                         .clip(RoundedCornerShape(20.dp))

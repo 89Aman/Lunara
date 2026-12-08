@@ -158,11 +158,14 @@ class LunaraApiClient(
     private val baseUrl: String
         get() = apiBaseUrl.trimEnd('/')
 
-    private fun headers(accessToken: String, hasBody: Boolean): Map<String, String> = buildMap {
+    private fun headers(accessToken: String, method: String, hasBody: Boolean): Map<String, String> = buildMap {
         put("Authorization", "Bearer $accessToken")
         put("Accept", "application/json")
         if (hasBody) {
             put("Content-Type", "application/json; charset=utf-8")
+        } else if (method.equals("DELETE", ignoreCase = true)) {
+            // Prevent Android HttpURLConnection from injecting application/x-www-form-urlencoded (HTTP 415).
+            put("Content-Type", "text/plain; charset=utf-8")
         }
     }
 
@@ -480,7 +483,7 @@ class LunaraApiClient(
                 HttpRequest(
                     method = method,
                     url = "$baseUrl$path",
-                    headers = headers(accessToken, body != null) + extraHeaders,
+                    headers = headers(accessToken, method, body != null) + extraHeaders,
                     body = body,
                     readTimeoutMs = readTimeoutMs
                 )
@@ -504,7 +507,7 @@ class LunaraApiClient(
         if (response.statusCode in 200..299) {
             return runCatching { ApiResult.Success(parser(response.body)) }.getOrElse { parseErr ->
                 LunaraErrorReporter.reportException("api_parse", parseErr, mapOf("route" to path))
-                ApiResult.Error(response.statusCode, "PARSE_ERROR", "Unexpected response from server.")
+                ApiResult.Error(response.statusCode, "PARSE_ERROR", "Something went wrong. Please try again.")
             }
         }
 
@@ -539,17 +542,38 @@ class LunaraApiClient(
     }
 
     private fun formatNetworkError(err: Throwable): String = when (err) {
-        is SocketTimeoutException -> "This took too long. Please try again."
+        is SocketTimeoutException -> "That took too long. Please try again."
         is UnknownHostException -> "No internet connection. Check your signal and try again."
-        else -> "Could not connect right now. Please try again."
+        else -> "Could not connect. Please try again."
     }
 
     private fun parseError(body: String): Pair<String, String> {
+        val fallback = "Something went wrong. Please try again."
         val root = runCatching { json.decodeFromString<JsonObject>(body) }.getOrNull()
-            ?: return "UNKNOWN_ERROR" to "Request failed."
+            ?: return "UNKNOWN_ERROR" to fallback
         val errObj = runCatching { root["error"]?.jsonObject }.getOrNull()
-        val code = errObj?.get("code")?.jsonPrimitive?.content ?: "UNKNOWN_ERROR"
-        val message = errObj?.get("message")?.jsonPrimitive?.content ?: "Request failed."
-        return code to message
+        val code = errObj?.get("code")?.jsonPrimitive?.content
+            ?: root["code"]?.jsonPrimitive?.content
+            ?: "UNKNOWN_ERROR"
+        val rawMessage = errObj?.get("message")?.jsonPrimitive?.content
+            ?: root["message"]?.jsonPrimitive?.content
+        return code to simplifyErrorMessage(code, rawMessage, fallback)
+    }
+
+    private fun simplifyErrorMessage(code: String, rawMessage: String?, fallback: String): String {
+        return when (code) {
+            "RATE_LIMITED" -> "Too many tries. Wait a moment and try again."
+            "INVITE_UNAVAILABLE" -> "This invite expired or was already used. Ask for a new one."
+            "ALREADY_CONNECTED" -> "You are already connected with this partner."
+            "SELF_SHARE_FORBIDDEN" -> "You cannot accept your own invite."
+            "SHARE_NOT_FOUND" -> "This invite is no longer active."
+            "INVALID_SHARE_ID", "VALIDATION_ERROR" -> "Please check your details and try again."
+            "UNAUTHORIZED", "INVALID_TOKEN" -> "Please sign in again."
+            "FST_ERR_CTP_INVALID_MEDIA_TYPE", "FST_ERR_CTP_EMPTY_JSON_BODY", "INTERNAL_ERROR" -> fallback
+            else -> rawMessage
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("Request failed.", ignoreCase = true) && !it.startsWith("Unsupported Media Type", ignoreCase = true) }
+                ?: fallback
+        }
     }
 }

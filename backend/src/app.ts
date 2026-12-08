@@ -93,6 +93,86 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     bodyLimit: 64 * 1024
   });
 
+  // Tolerate empty bodies on DELETE/bodyless requests from Android HttpURLConnection
+  // (which may omit Content-Type or default to application/x-www-form-urlencoded).
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser(
+    'application/json',
+    { parseAs: 'string' },
+    (_request, body, done) => {
+      const raw = typeof body === 'string' ? body.trim() : '';
+      if (raw.length === 0) {
+        done(null, undefined);
+        return;
+      }
+      try {
+        done(null, JSON.parse(raw));
+      } catch (err) {
+        const parseErr = err as Error & { statusCode?: number; code?: string };
+        parseErr.statusCode = 400;
+        parseErr.code = 'INVALID_JSON';
+        done(parseErr, undefined);
+      }
+    }
+  );
+  app.addContentTypeParser(
+    'application/x-www-form-urlencoded',
+    { parseAs: 'string' },
+    (_request, body, done) => {
+      const raw = typeof body === 'string' ? body.trim() : '';
+      done(null, raw.length === 0 ? undefined : raw);
+    }
+  );
+
+  app.setErrorHandler((err, request, reply) => {
+    const fastifyErr = err as Error & { statusCode?: number; code?: string };
+    const statusCode =
+      typeof fastifyErr.statusCode === 'number' && fastifyErr.statusCode >= 400
+        ? fastifyErr.statusCode
+        : 500;
+    const code = fastifyErr.code ?? (statusCode >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR');
+    const route = request.routeOptions?.url ?? request.url.split('?')[0];
+    const logPayload = {
+      event: 'http_error',
+      method: request.method,
+      route,
+      statusCode,
+      errCode: code,
+      ...(statusCode >= 500 || statusCode === 415
+        ? {
+            '@type': 'type.googleapis.com/google.devtools.clouderrorreporting.v1beta1.ReportedErrorEvent',
+            message: `${request.method} ${route} failed with ${statusCode} (${code})`
+          }
+        : {})
+    };
+    if (statusCode >= 500) {
+      request.log.error(logPayload, 'Unhandled server error');
+    } else {
+      request.log.warn(logPayload, 'Handled request error');
+    }
+    const message =
+      statusCode >= 500
+        ? 'Something went wrong. Please try again.'
+        : fastifyErr.message || 'Could not complete that request.';
+    return reply.code(statusCode).send({ error: { code, message } });
+  });
+
+  app.addHook('onResponse', async (request, reply) => {
+    const status = reply.statusCode;
+    if (status >= 500 || status === 400 || status === 405 || status === 415 || status === 422) {
+      const route = request.routeOptions?.url ?? request.url.split('?')[0];
+      request.log.warn(
+        {
+          event: 'api_error_response',
+          method: request.method,
+          route,
+          statusCode: status
+        },
+        'Tracked error response'
+      );
+    }
+  });
+
   app.get('/healthz', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
     return reply.code(200).send({ status: 'ok' });

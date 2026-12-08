@@ -202,4 +202,37 @@ describe('Sharing invites, redemption, projection, and revocation', () => {
 
     await ctx.app.close();
   });
+
+  it('accepts bodyless DELETE /v1/shares/:id with Android HttpURLConnection content-types', async () => {
+    const ctx = await createTestContext();
+    const ownerId = '66666666-6666-4666-8666-666666666666';
+    const ownerToken = await ctx.mintToken({ sub: ownerId });
+
+    for (const contentType of [
+      'application/x-www-form-urlencoded',
+      'application/json; charset=utf-8',
+      'text/plain; charset=utf-8'
+    ]) {
+      const created = await ctx.app.inject({
+        method: 'POST',
+        url: '/v1/shares',
+        headers: { authorization: `Bearer ${ownerToken}` },
+        payload: { showWindow: true, showCare: false, supportRequest: null }
+      });
+      assert.equal(created.statusCode, 201);
+      const shareId = created.json().share.id;
+
+      const cancelRes = await ctx.app.inject({
+        method: 'DELETE',
+        url: `/v1/shares/${shareId}`,
+        headers: {
+          authorization: `Bearer ${ownerToken}`,
+          'content-type': contentType
+        }
+      });
+      assert.equal(cancelRes.statusCode, 200, `Failed for Content-Type: ${contentType}`);
+    }
+
+    await ctx.app.close();
+  });
 });

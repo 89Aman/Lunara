@@ -9,34 +9,39 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -44,12 +49,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lunara.tracker.domain.CycleForecastEngine
@@ -58,9 +68,9 @@ import com.lunara.tracker.model.PartnerForecast
 import com.lunara.tracker.model.ShareRecord
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.ui.theme.rememberLunaraLayout
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.widthIn
 import com.lunara.tracker.viewmodel.TrackerUiState
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -74,6 +84,9 @@ private val KnownCareCategories = listOf(
     "heat" to "Hot water bag"
 )
 
+private val SectionShape = RoundedCornerShape(16.dp)
+private val ControlShape = RoundedCornerShape(999.dp)
+
 @Composable
 fun PartnerScreen(
     uiState: TrackerUiState,
@@ -85,26 +98,29 @@ fun PartnerScreen(
     onRefreshPartnerView: () -> Unit,
     onLeavePartnerShare: () -> Unit,
     onInviteCopied: () -> Unit,
+    onDismissError: () -> Unit = {},
     onOpenExternalUrl: ((title: String, url: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
-    // Default to Partner Care mode if already viewing a shared connection.
     var selectedMode by rememberSaveable(uiState.activePartnerShareId != null) {
         mutableStateOf(if (uiState.activePartnerShareId != null) 1 else 0)
     }
 
-    // All three owner sharing toggles default OFF per privacy spec.
+    // Privacy-first defaults: all options start OFF.
     var showWindow by rememberSaveable { mutableStateOf(false) }
     var includeSupportRequest by rememberSaveable { mutableStateOf(false) }
     var supportRequestDraft by rememberSaveable { mutableStateOf("") }
     var showCare by rememberSaveable { mutableStateOf(false) }
     var inviteInput by rememberSaveable { mutableStateOf("") }
 
-    val pendingShares = uiState.shares.filter { it.isPending }
-    val activeShares = uiState.shares.filter { it.isActive }
-    val previewForecast = CycleForecastEngine.toPartnerForecast(uiState.forecast)
+    val pendingShares = remember(uiState.shares) { uiState.shares.filter { it.isPending } }
+    val activeShares = remember(uiState.shares) { uiState.shares.filter { it.isActive } }
+    val previewForecast = remember(uiState.forecast) {
+        CycleForecastEngine.toPartnerForecast(uiState.forecast)
+    }
+    val activeError = if (selectedMode == 0) uiState.syncError else uiState.partnerError
 
     val layout = rememberLunaraLayout()
 
@@ -122,117 +138,138 @@ fun PartnerScreen(
                 horizontal = layout.horizontalPadding,
                 vertical = layout.sectionSpacing
             ),
-            verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Sharing & Partner Care",
-                        style = MaterialTheme.typography.headlineMedium,
+                        text = "Partner Sharing",
+                        style = MaterialTheme.typography.headlineLarge,
                         color = LunaraColors.IndigoDeep
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilterChip(
-                            selected = selectedMode == 0,
-                            onClick = { selectedMode = 0 },
-                            label = {
-                                Text(
-                                    text = "Share My Cycle",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                        FilterChip(
-                            selected = selectedMode == 1,
-                            onClick = { selectedMode = 1 },
-                            label = {
-                                Text(
-                                    text = "Partner Care View",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                    }
+                    ModeSegmentedControl(
+                        selectedIndex = selectedMode,
+                        onSelect = { selectedMode = it }
+                    )
                 }
             }
 
-        if (selectedMode == 0) {
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "New 24-hour Invite",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = LunaraColors.InkPrimary
-                        )
+            if (activeError != null) {
+                item {
+                    InlineErrorBanner(
+                        message = activeError,
+                        onDismiss = onDismissError
+                    )
+                }
+            }
 
-                        ShareToggleRow(
-                            title = "Forecast view",
-                            subtitle = "Estimated next start only. Historical dates are never shared.",
-                            checked = showWindow,
-                            onCheckedChange = { showWindow = it }
+            if (selectedMode == 0) {
+                val inviteToken = uiState.lastCreatedInviteToken
+                if (inviteToken != null) {
+                    item {
+                        CreatedInviteCard(
+                            inviteToken = inviteToken,
+                            shareId = uiState.lastCreatedShareId,
+                            isCancelling = uiState.lastCreatedShareId != null &&
+                                uiState.revokingShareId == uiState.lastCreatedShareId,
+                            isBusy = uiState.syncLoading,
+                            onCopyCode = {
+                                copyToClipboard(context, inviteToken)
+                                onInviteCopied()
+                            },
+                            onShareInvite = {
+                                val inviteUrl = "lunara://invite?token=$inviteToken"
+                                val shareMessage =
+                                    "Join me on Lunara (expires in 24h):\n$inviteUrl\n\nOr paste this invite code in the Lunara app:\n$inviteToken"
+                                shareText(context, shareMessage)
+                            },
+                            onCancelInvite = { shareId -> onRevokeShare(shareId) }
                         )
-                        ShareToggleRow(
-                            title = "Owner-written support request",
-                            subtitle = "Short note (1–500 characters) written by you.",
-                            checked = includeSupportRequest,
-                            onCheckedChange = { includeSupportRequest = it }
-                        )
-                        AnimatedVisibility(visible = includeSupportRequest) {
-                            OutlinedTextField(
-                                value = supportRequestDraft,
-                                onValueChange = { supportRequestDraft = it.take(500) },
-                                label = { Text("Support note (${supportRequestDraft.length}/500)") },
-                                placeholder = { Text("e.g. Tea and a quiet evening help on day 1.") },
-                                minLines = 2,
-                                maxLines = 4,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        ShareToggleRow(
-                            title = "Automatic care suggestions",
-                            subtitle = "Shows up to 4 Blinkit care links for 7 days after a confirmed period start.",
-                            checked = showCare,
-                            onCheckedChange = { showCare = it }
-                        )
+                    }
+                }
 
-                        val trimmedNote = if (includeSupportRequest) {
-                            supportRequestDraft.trim().takeIf { it.isNotEmpty() }
-                        } else {
-                            null
-                        }
-                        val canCreate = showWindow || showCare || trimmedNote != null
+                item {
+                    val trimmedNote = if (includeSupportRequest) {
+                        supportRequestDraft.trim().takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    }
+                    val canCreate = showWindow || showCare || trimmedNote != null
+                    val isCreating = uiState.syncLoading && uiState.revokingShareId == null
 
-                        // Partner Preview matching what the partner will see.
-                        Surface(
-                            color = LunaraColors.SurfaceSubtle,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
+                    SectionCard {
+                        Column(
+                            modifier = Modifier
+                                .padding(18.dp)
+                                .animateContentSize(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Partner preview",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = "Create an invite",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = LunaraColors.InkPrimary
+                                )
+                                Text(
+                                    text = "Choose what your partner can see. Links expire after 24 hours.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = LunaraColors.InkSecondary
+                                )
+                            }
+
+                            ShareToggleRow(
+                                title = "Next period forecast",
+                                subtitle = "Estimated start date only. Past dates stay private.",
+                                checked = showWindow,
+                                onCheckedChange = { showWindow = it }
+                            )
+
+                            HorizontalDivider(color = LunaraColors.OutlineSoft)
+
+                            ShareToggleRow(
+                                title = "Support note",
+                                subtitle = "A short note written by you.",
+                                checked = includeSupportRequest,
+                                onCheckedChange = { includeSupportRequest = it }
+                            )
+
+                            AnimatedVisibility(visible = includeSupportRequest) {
+                                OutlinedTextField(
+                                    value = supportRequestDraft,
+                                    onValueChange = { supportRequestDraft = it.take(500) },
+                                    label = { Text("Note (${supportRequestDraft.length}/500)") },
+                                    placeholder = { Text("Tea and a quiet evening help on day 1.") },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = LunaraColors.IndigoNight,
+                                        unfocusedBorderColor = LunaraColors.OutlineSoft
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            HorizontalDivider(color = LunaraColors.OutlineSoft)
+
+                            ShareToggleRow(
+                                title = "Care suggestions",
+                                subtitle = "Shows care links for 7 days after you log a period.",
+                                checked = showCare,
+                                onCheckedChange = { showCare = it }
+                            )
+
+                            HorizontalDivider(color = LunaraColors.OutlineSoft)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "What your partner sees",
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = LunaraColors.IndigoDeep
                                 )
                                 if (!canCreate) {
                                     Text(
-                                        text = "Enable at least one option above to preview and create an invite.",
+                                        text = "Turn on at least one option to create an invite.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = LunaraColors.InkSecondary
                                     )
@@ -246,312 +283,228 @@ fun PartnerScreen(
                                     }
                                     if (trimmedNote != null) {
                                         Text(
-                                            text = "Support note: \"$trimmedNote\"",
+                                            text = "Note: \"$trimmedNote\"",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = LunaraColors.InkPrimary
                                         )
                                     }
                                     if (showCare) {
                                         Text(
-                                            text = "Care suggestions: Active only during a confirmed period (within 7 days). Opens Blinkit externally.",
+                                            text = "Care suggestions appear during an active period.",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = LunaraColors.CareSage
                                         )
                                     }
                                 }
                             }
-                        }
 
-                        if (uiState.syncLoading) {
-                            LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = LunaraColors.IndigoNight,
-                                trackColor = LunaraColors.IndigoTint
-                            )
-                        }
-
-                        if (uiState.syncError != null) {
-                            Surface(
-                                color = LunaraColors.PeriodRoseTint,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = uiState.syncError,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LunaraColors.PeriodRose,
-                                    modifier = Modifier.padding(12.dp)
+                            Button(
+                                onClick = { onCreateShare(showWindow, showCare, trimmedNote) },
+                                enabled = canCreate && !uiState.syncLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = ControlShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LunaraColors.IndigoNight,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = LunaraColors.SurfaceSubtle,
+                                    disabledContentColor = LunaraColors.InkMuted
                                 )
+                            ) {
+                                if (isCreating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Creating invite...")
+                                } else {
+                                    Text("Create 24-hour invite")
+                                }
                             }
                         }
+                    }
+                }
 
-                        if (uiState.statusBanner != null) {
-                            Surface(
-                                color = LunaraColors.CareSageTint,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = uiState.statusBanner,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LunaraColors.CareSage,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
+                if (pendingShares.isNotEmpty()) {
+                    item {
+                        ShareListSection(
+                            title = "Pending invites",
+                            count = pendingShares.size,
+                            shares = pendingShares,
+                            isPending = true,
+                            revokingShareId = uiState.revokingShareId,
+                            isBusy = uiState.syncLoading,
+                            onUpdateShare = onUpdateShare,
+                            onRevokeShare = onRevokeShare
+                        )
+                    }
+                }
 
-                        Button(
-                            onClick = { onCreateShare(showWindow, showCare, trimmedNote) },
-                            enabled = canCreate && !uiState.syncLoading,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+                if (activeShares.isNotEmpty()) {
+                    item {
+                        ShareListSection(
+                            title = "Connected partners",
+                            count = activeShares.size,
+                            shares = activeShares,
+                            isPending = false,
+                            revokingShareId = uiState.revokingShareId,
+                            isBusy = uiState.syncLoading,
+                            onUpdateShare = onUpdateShare,
+                            onRevokeShare = onRevokeShare
+                        )
+                    }
+                }
+
+                item {
+                    SectionCard {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                if (uiState.syncLoading) "Creating 24-hour Invite..."
-                                else "Create 24-hour Invite Link"
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Care categories",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = LunaraColors.InkPrimary
+                                )
+                                Text(
+                                    text = "Hide items you do not want suggested to your partner.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = LunaraColors.InkSecondary
+                                )
+                            }
+                            KnownCareCategories.forEachIndexed { index, (categoryKey, label) ->
+                                if (index > 0) {
+                                    HorizontalDivider(color = LunaraColors.OutlineSoft)
+                                }
+                                val isHidden = uiState.carePreferences.hiddenCategories
+                                    .any { it.equals(categoryKey, ignoreCase = true) }
+                                ShareToggleRow(
+                                    title = label,
+                                    subtitle = if (isHidden) "Hidden" else "Visible when care is on",
+                                    checked = !isHidden,
+                                    onCheckedChange = { allowed ->
+                                        onToggleCareCategoryHidden(categoryKey, !allowed)
+                                    }
+                                )
+                            }
                         }
-
-                        val inviteToken = uiState.lastCreatedInviteToken
-                        if (inviteToken != null) {
-                            val inviteUrl = "lunara://invite?token=$inviteToken"
-                            val shareMessage = "Join me on Lunara (expires in 24h):\n$inviteUrl\n\nOr paste this invite code in the Lunara app:\n$inviteToken"
-                            Surface(
-                                color = LunaraColors.IndigoTint,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
+                    }
+                }
+            } else {
+                item {
+                    SectionCard {
+                        Column(
+                            modifier = Modifier
+                                .padding(18.dp)
+                                .animateContentSize(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = "Single-display invite (expires in 24h)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = LunaraColors.IndigoDeep
+                                        text = if (uiState.partnerSharedView == null) {
+                                            "Accept an invite"
+                                        } else {
+                                            "Shared with you"
+                                        },
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = LunaraColors.InkPrimary
                                     )
                                     Text(
-                                        text = inviteUrl,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                        color = LunaraColors.InkPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = "Read-only. Never saved on this device.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LunaraColors.InkSecondary
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                copyToClipboard(context, inviteToken)
-                                                onInviteCopied()
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(20.dp)
-                                        ) {
-                                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.size(6.dp))
-                                            Text("Copy Code")
-                                        }
-                                        Button(
-                                            onClick = { shareText(context, shareMessage) },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(20.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
-                                        ) {
-                                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.size(6.dp))
-                                            Text("Share")
-                                        }
+                                }
+                                if (uiState.activePartnerShareId != null) {
+                                    IconButton(
+                                        onClick = onRefreshPartnerView,
+                                        enabled = !uiState.partnerLoading
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = "Refresh partner view",
+                                            tint = LunaraColors.IndigoDeep
+                                        )
                                     }
-                                    uiState.lastCreatedShareId?.let { createdId ->
+                                }
+                            }
+
+                            if (uiState.partnerSharedView == null) {
+                                OutlinedTextField(
+                                    value = inviteInput,
+                                    onValueChange = { inviteInput = it },
+                                    label = { Text("Invite link or code") },
+                                    placeholder = { Text("lunara://invite?token=...") },
+                                    trailingIcon = {
                                         TextButton(
-                                            onClick = { onRevokeShare(createdId) },
-                                            enabled = !uiState.syncLoading,
-                                            modifier = Modifier.align(Alignment.End)
-                                        ) {
-                                            Text(
-                                                text = if (uiState.syncLoading) "Cancelling..." else "Cancel Invite",
-                                                color = LunaraColors.PeriodRose
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Care Suggestion Categories",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = LunaraColors.InkPrimary
-                        )
-                        Text(
-                            text = "Turn off any category you do not want suggested to your partner.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LunaraColors.InkSecondary
-                        )
-                        KnownCareCategories.forEach { (categoryKey, label) ->
-                            val isHidden = uiState.carePreferences.hiddenCategories
-                                .any { it.equals(categoryKey, ignoreCase = true) }
-                            ShareToggleRow(
-                                title = label,
-                                subtitle = if (isHidden) "Hidden from partner care suggestions" else "Allowed when care consent is on",
-                                checked = !isHidden,
-                                onCheckedChange = { allowed ->
-                                    onToggleCareCategoryHidden(categoryKey, !allowed)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (pendingShares.isNotEmpty()) {
-                item {
-                    ShareListCard(
-                        title = "Pending Invites (${pendingShares.size})",
-                        shares = pendingShares,
-                        isPending = true,
-                        isBusy = uiState.syncLoading,
-                        onUpdateShare = onUpdateShare,
-                        onRevokeShare = onRevokeShare
-                    )
-                }
-            }
-
-            if (activeShares.isNotEmpty()) {
-                item {
-                    ShareListCard(
-                        title = "Active Partner Connections (${activeShares.size})",
-                        shares = activeShares,
-                        isPending = false,
-                        isBusy = uiState.syncLoading,
-                        onUpdateShare = onUpdateShare,
-                        onRevokeShare = onRevokeShare
-                    )
-                }
-            }
-        } else {
-            // Partner View & Care Screen
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Partner View & Care",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = LunaraColors.InkPrimary
-                            )
-                            if (uiState.activePartnerShareId != null) {
-                                IconButton(
-                                    onClick = onRefreshPartnerView,
-                                    enabled = !uiState.partnerLoading
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = "Refresh partner view",
-                                        tint = LunaraColors.IndigoDeep
-                                    )
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = "Partner data is read-only, refreshed on foreground, and never saved to this device.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LunaraColors.InkSecondary
-                        )
-
-                        if (uiState.partnerError != null) {
-                            Surface(
-                                color = LunaraColors.PeriodRoseTint,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = uiState.partnerError,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = LunaraColors.PeriodRose,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-
-                        if (uiState.partnerSharedView == null) {
-                            OutlinedTextField(
-                                value = inviteInput,
-                                onValueChange = { inviteInput = it },
-                                label = { Text("Paste invite link or code") },
-                                placeholder = { Text("lunara://invite?token=...") },
-                                trailingIcon = {
-                                    TextButton(
-                                        onClick = {
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-                                            if (!clip.isNullOrEmpty()) {
-                                                inviteInput = clip
+                                            onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                                if (!clip.isNullOrEmpty()) {
+                                                    inviteInput = clip
+                                                }
                                             }
+                                        ) {
+                                            Text("Paste", color = LunaraColors.IndigoNight)
                                         }
-                                    ) {
-                                        Text("Paste", color = LunaraColors.IndigoNight)
-                                    }
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                onClick = {
-                                    onRedeemInvite(inviteInput)
-                                    inviteInput = ""
-                                },
-                                enabled = inviteInput.isNotBlank() && !uiState.partnerLoading,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(24.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
-                            ) {
-                                Text(if (uiState.partnerLoading) "Connecting..." else "Accept Partner Invite")
-                            }
-                        } else {
-                            val shared = uiState.partnerSharedView
-                            if (shared.forecast != null) {
-                                Surface(
-                                    color = LunaraColors.IndigoTint,
-                                    shape = RoundedCornerShape(16.dp),
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = LunaraColors.IndigoNight,
+                                        unfocusedBorderColor = LunaraColors.OutlineSoft
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        onRedeemInvite(inviteInput)
+                                        inviteInput = ""
+                                    },
+                                    enabled = inviteInput.isNotBlank() && !uiState.partnerLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                    shape = ControlShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LunaraColors.IndigoNight,
+                                        contentColor = Color.White,
+                                        disabledContainerColor = LunaraColors.SurfaceSubtle,
+                                        disabledContentColor = LunaraColors.InkMuted
+                                    )
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
+                                    if (uiState.partnerLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Connecting...")
+                                    } else {
+                                        Text("Accept invite")
+                                    }
+                                }
+                            } else {
+                                val shared = uiState.partnerSharedView
+                                if (shared.forecast != null) {
+                                    HorizontalDivider(color = LunaraColors.OutlineSoft)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            text = "Shared Forecast (Planning Estimate)",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            text = "Estimated next period",
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = LunaraColors.IndigoDeep
                                         )
                                         Text(
@@ -561,128 +514,171 @@ fun PartnerScreen(
                                         )
                                     }
                                 }
-                            }
 
-                            if (!shared.supportRequest.isNullOrBlank()) {
-                                Surface(
-                                    color = LunaraColors.SurfaceSubtle,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
+                                if (!shared.supportRequest.isNullOrBlank()) {
+                                    HorizontalDivider(color = LunaraColors.OutlineSoft)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            text = "Support Note",
+                                            text = "Support note",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = LunaraColors.IndigoDeep
                                         )
                                         Text(
                                             text = shared.supportRequest,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.bodyLarge,
                                             color = LunaraColors.InkPrimary
                                         )
                                     }
                                 }
-                            }
 
-                            HorizontalDivider(color = LunaraColors.OutlineSoft)
+                                HorizontalDivider(color = LunaraColors.OutlineSoft)
 
-                            Text(
-                                text = "Care Suggestions",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LunaraColors.InkPrimary
-                            )
-
-                            val care = uiState.partnerSharedCare
-                            if (care != null && care.active && care.products.isNotEmpty()) {
                                 Text(
-                                    text = "A confirmed period is active. Tap any item to open its public Blinkit page externally. Checkout happens on Blinkit.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LunaraColors.InkSecondary
+                                    text = "Care suggestions",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LunaraColors.InkPrimary
                                 )
-                                care.products.take(4).forEach { product ->
-                                    CareProductCard(
-                                        product = product,
-                                        onOpenBlinkit = {
-                                            if (onOpenExternalUrl != null) {
-                                                onOpenExternalUrl(product.name, product.url)
-                                            } else {
-                                                openExternalUrl(context, product.url)
-                                            }
+
+                                val care = uiState.partnerSharedCare
+                                if (care != null && care.active && care.products.isNotEmpty()) {
+                                    Text(
+                                        text = "A period is active. Tap an item to view it on Blinkit.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LunaraColors.InkSecondary
+                                    )
+                                    care.products.take(4).forEachIndexed { idx, product ->
+                                        if (idx > 0) {
+                                            HorizontalDivider(color = LunaraColors.OutlineSoft)
                                         }
+                                        CareProductRow(
+                                            product = product,
+                                            onOpenBlinkit = {
+                                                if (onOpenExternalUrl != null) {
+                                                    onOpenExternalUrl(product.name, product.url)
+                                                } else {
+                                                    openExternalUrl(context, product.url)
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "No active suggestions right now. They appear during a logged period when enabled.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = LunaraColors.InkSecondary
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = "No active care suggestions right now. Suggestions appear only with consent during an active confirmed period (within 7 days) and clear automatically when ended or revoked.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LunaraColors.InkSecondary
-                                )
-                            }
 
-                            OutlinedButton(
-                                onClick = onLeavePartnerShare,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(22.dp),
-                                border = BorderStroke(1.dp, LunaraColors.PeriodRose)
-                            ) {
-                                Text("Leave Partner Share", color = LunaraColors.PeriodRose)
+                                HorizontalDivider(color = LunaraColors.OutlineSoft)
+
+                                OutlinedButton(
+                                    onClick = onLeavePartnerShare,
+                                    enabled = !uiState.partnerLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp),
+                                    shape = ControlShape,
+                                    border = BorderStroke(1.dp, LunaraColors.PeriodRose)
+                                ) {
+                                    Text(
+                                        text = if (uiState.partnerLoading) "Leaving..." else "Leave partner view",
+                                        color = LunaraColors.PeriodRose
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        }
     }
 }
 
 @Composable
-private fun CareProductCard(
-    product: CareProduct,
-    onOpenBlinkit: () -> Unit
+private fun ModeSegmentedControl(
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
 ) {
     Surface(
-        color = LunaraColors.CareSageTint,
-        shape = RoundedCornerShape(16.dp),
+        color = LunaraColors.SurfaceSubtle,
+        shape = ControlShape,
+        border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = product.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LunaraColors.InkPrimary
-                )
-                Text(
-                    text = "${product.packSize} • ${product.category}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LunaraColors.InkSecondary
-                )
+            listOf("Share my cycle", "Partner view").forEachIndexed { index, label ->
+                val selected = selectedIndex == index
+                Surface(
+                    color = if (selected) LunaraColors.SurfaceWhite else Color.Transparent,
+                    shape = ControlShape,
+                    border = if (selected) BorderStroke(1.dp, LunaraColors.OutlineSoft) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(ControlShape)
+                        .clickable(role = Role.Tab) { onSelect(index) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp, horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) LunaraColors.IndigoDeep else LunaraColors.InkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
-            TextButton(onClick = onOpenBlinkit) {
-                Text(
-                    text = "Blinkit",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LunaraColors.CareSage
-                )
-                Spacer(modifier = Modifier.size(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun InlineErrorBanner(
+    message: String,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = LunaraColors.PeriodRoseTint,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, LunaraColors.PeriodRose.copy(alpha = 0.28f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = LunaraColors.PeriodRose,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF5B1629),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onDismiss) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                    contentDescription = "Open ${product.name} on Blinkit",
-                    tint = LunaraColors.CareSage,
-                    modifier = Modifier.size(16.dp)
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Dismiss message",
+                    tint = Color(0xFF5B1629),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -690,86 +686,312 @@ private fun CareProductCard(
 }
 
 @Composable
-private fun ShareListCard(
+private fun CreatedInviteCard(
+    inviteToken: String,
+    shareId: String?,
+    isCancelling: Boolean,
+    isBusy: Boolean,
+    onCopyCode: () -> Unit,
+    onShareInvite: () -> Unit,
+    onCancelInvite: (String) -> Unit
+) {
+    val inviteUrl = "lunara://invite?token=$inviteToken"
+    Surface(
+        color = LunaraColors.IndigoTint,
+        shape = SectionShape,
+        border = BorderStroke(1.dp, LunaraColors.IndigoSoft.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Invite ready",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = LunaraColors.IndigoDeep
+                )
+                StatusPill(
+                    text = "24h limit",
+                    containerColor = LunaraColors.SurfaceWhite,
+                    contentColor = LunaraColors.IndigoDeep
+                )
+            }
+
+            Text(
+                text = "Shown once. Share it now or copy the code.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = LunaraColors.InkSecondary
+            )
+
+            Surface(
+                color = LunaraColors.SurfaceWhite,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = inviteUrl,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = LunaraColors.InkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onCopyCode,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = ControlShape,
+                    border = BorderStroke(1.dp, LunaraColors.IndigoNight.copy(alpha = 0.35f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        tint = LunaraColors.IndigoDeep,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy code", color = LunaraColors.IndigoDeep)
+                }
+                Button(
+                    onClick = onShareInvite,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = ControlShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share")
+                }
+            }
+
+            if (shareId != null) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    TextButton(
+                        onClick = { onCancelInvite(shareId) },
+                        enabled = !isBusy
+                    ) {
+                        if (isCancelling) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = LunaraColors.PeriodRose
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cancelling...", color = LunaraColors.PeriodRose)
+                        } else {
+                            Text("Cancel invite", color = LunaraColors.PeriodRose)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareListSection(
     title: String,
+    count: Int,
     shares: List<ShareRecord>,
     isPending: Boolean,
+    revokingShareId: String?,
     isBusy: Boolean,
     onUpdateShare: (shareId: String, showWindow: Boolean, showCare: Boolean, supportRequest: String?) -> Unit,
     onRevokeShare: (shareId: String) -> Unit
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
+    SectionCard {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier
+                .padding(18.dp)
+                .animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = LunaraColors.InkPrimary
-            )
-            shares.forEach { share ->
-                Surface(
-                    color = LunaraColors.PeriodRoseTint.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = LunaraColors.InkPrimary
+                )
+                StatusPill(
+                    text = "$count",
+                    containerColor = if (isPending) LunaraColors.IndigoTint else LunaraColors.CareSageTint,
+                    contentColor = if (isPending) LunaraColors.IndigoDeep else LunaraColors.CareSage
+                )
+            }
+
+            shares.forEachIndexed { index, share ->
+                if (index > 0) {
+                    HorizontalDivider(color = LunaraColors.OutlineSoft)
+                }
+                val isCancellingThis = revokingShareId == share.id
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isPending) "Pending invite" else "Active connection",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = LunaraColors.IndigoDeep
+                        StatusPill(
+                            text = if (isPending) "Waiting for partner" else "Connected",
+                            containerColor = if (isPending) LunaraColors.IndigoTint else LunaraColors.CareSageTint,
+                            contentColor = if (isPending) LunaraColors.IndigoDeep else LunaraColors.CareSage
                         )
-                        ShareToggleRow(
-                            title = "Forecast view",
-                            subtitle = null,
-                            checked = share.showWindow,
-                            onCheckedChange = { next ->
-                                if (next || share.showCare || !share.supportRequest.isNullOrBlank()) {
-                                    onUpdateShare(share.id, next, share.showCare, share.supportRequest)
-                                }
-                            }
-                        )
-                        ShareToggleRow(
-                            title = "Care suggestions",
-                            subtitle = null,
-                            checked = share.showCare,
-                            onCheckedChange = { next ->
-                                if (share.showWindow || next || !share.supportRequest.isNullOrBlank()) {
-                                    onUpdateShare(share.id, share.showWindow, next, share.supportRequest)
-                                }
-                            }
-                        )
-                        OutlinedButton(
-                            onClick = { onRevokeShare(share.id) },
-                            enabled = !isBusy,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, LunaraColors.PeriodRose)
-                        ) {
+                        if (isPending) {
                             Text(
-                                text = when {
-                                    isBusy && isPending -> "Cancelling..."
-                                    isBusy -> "Stopping..."
-                                    isPending -> "Cancel Invite"
-                                    else -> "Stop Sharing"
-                                },
+                                text = formatExpiryLabel(share.expiresAt),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LunaraColors.InkSecondary
+                            )
+                        }
+                    }
+
+                    ShareToggleRow(
+                        title = "Next period forecast",
+                        subtitle = null,
+                        checked = share.showWindow,
+                        onCheckedChange = { next ->
+                            if (next || share.showCare || !share.supportRequest.isNullOrBlank()) {
+                                onUpdateShare(share.id, next, share.showCare, share.supportRequest)
+                            }
+                        }
+                    )
+
+                    ShareToggleRow(
+                        title = "Care suggestions",
+                        subtitle = null,
+                        checked = share.showCare,
+                        onCheckedChange = { next ->
+                            if (share.showWindow || next || !share.supportRequest.isNullOrBlank()) {
+                                onUpdateShare(share.id, share.showWindow, next, share.supportRequest)
+                            }
+                        }
+                    )
+
+                    OutlinedButton(
+                        onClick = { onRevokeShare(share.id) },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        shape = ControlShape,
+                        border = BorderStroke(1.dp, LunaraColors.PeriodRose.copy(alpha = 0.7f))
+                    ) {
+                        if (isCancellingThis) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = LunaraColors.PeriodRose
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isPending) "Cancelling..." else "Stopping...",
+                                color = LunaraColors.PeriodRose
+                            )
+                        } else {
+                            Text(
+                                text = if (isPending) "Cancel invite" else "Stop sharing",
                                 color = LunaraColors.PeriodRose
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(
+    content: @Composable () -> Unit
+) {
+    Surface(
+        color = LunaraColors.SurfaceWhite,
+        shape = SectionShape,
+        border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
+        modifier = Modifier.fillMaxWidth(),
+        content = content
+    )
+}
+
+@Composable
+private fun StatusPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        color = containerColor,
+        shape = ControlShape
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun CareProductRow(
+    product: CareProduct,
+    onOpenBlinkit: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = LunaraColors.InkPrimary
+            )
+            Text(
+                text = "${product.packSize} · ${product.category}",
+                style = MaterialTheme.typography.bodySmall,
+                color = LunaraColors.InkSecondary
+            )
+        }
+        TextButton(onClick = onOpenBlinkit) {
+            Text(
+                text = "Blinkit",
+                style = MaterialTheme.typography.labelMedium,
+                color = LunaraColors.CareSage
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                contentDescription = "Open ${product.name} on Blinkit",
+                tint = LunaraColors.CareSage,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -800,12 +1022,23 @@ private fun ShareToggleRow(
             if (subtitle != null) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = LunaraColors.InkSecondary
                 )
             }
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun formatExpiryLabel(expiresAtIso: String): String {
+    val expiresAt = runCatching { Instant.parse(expiresAtIso) }.getOrNull() ?: return "Expires in 24h"
+    val remaining = Duration.between(Instant.now(), expiresAt)
+    val minutes = remaining.toMinutes()
+    return when {
+        minutes <= 0 -> "Expired"
+        minutes < 60 -> "Expires in ${minutes}m"
+        else -> "Expires in ${remaining.toHours()}h"
     }
 }
 
@@ -820,7 +1053,7 @@ private fun formatPartnerForecastSummary(forecast: PartnerForecast): String {
             .getOrDefault(forecast.windowStartOn)
         val end = runCatching { LocalDate.parse(forecast.windowEndOn).format(PartnerDateFormatter) }
             .getOrDefault(forecast.windowEndOn)
-        "Next estimated start: $predicted (range $start – $end)."
+        "Next estimated start: $predicted ($start – $end)."
     } else {
         "Next estimated start: $predicted."
     }
@@ -828,7 +1061,7 @@ private fun formatPartnerForecastSummary(forecast: PartnerForecast): String {
 
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText("Lunara Invite Link", text))
+    cm.setPrimaryClip(ClipData.newPlainText("Lunara Invite Code", text))
 }
 
 private fun shareText(context: Context, text: String) {
