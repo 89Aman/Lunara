@@ -45,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +99,7 @@ private val SelectedDateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy", Locale.getDefault())
 private val DayHeaders = listOf("S", "M", "T", "W", "T", "F", "S")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(
     uiState: TrackerUiState,
@@ -106,6 +108,7 @@ fun CalendarScreen(
     onDeletePeriod: (PeriodRecord) -> Unit,
     onOpenDailyCheckIn: (LocalDate) -> Unit = {},
     onOpenInsights: () -> Unit = {},
+    onRefresh: () -> Unit = {},
     modifier: Modifier = Modifier,
     appPreferences: AppPreferences = AppPreferences(),
     listState: LazyListState = rememberLazyListState(),
@@ -184,7 +187,9 @@ fun CalendarScreen(
             val horizontalPad = if (appPreferences.compactMode || layout.isCompact) 14.dp else layout.horizontalPadding
             val verticalGap = if (appPreferences.compactMode || layout.isCompact) 12.dp else layout.sectionSpacing
 
-            Box(
+            PullToRefreshBox(
+                isRefreshing = uiState.isRefreshing,
+                onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
                     .background(LunaraColors.MoonCream),
@@ -203,7 +208,7 @@ fun CalendarScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(verticalGap)
             ) {
-        item {
+        item(key = "calendar_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -534,9 +539,7 @@ private fun SelectedDayInsightCard(
     val phaseBadge = phaseVisuals(phase, irregularMode)
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceSubtle),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)

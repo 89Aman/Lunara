@@ -2,8 +2,10 @@ package com.lunara.tracker.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.util.concurrent.atomic.AtomicLong
 import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.data.AccountDeleteStatus
 import com.lunara.tracker.data.ApiResult
@@ -64,6 +66,39 @@ data class ConflictNotice(
     val serverPeriod: PeriodRecord?
 )
 
+@Immutable
+data class RetryableError(
+    val id: Long,
+    val message: String
+)
+
+class RetryActionCoordinator {
+    private val idCounter = AtomicLong(0L)
+    @Volatile
+    private var pendingAction: (() -> Unit)? = null
+
+    val hasPendingRetry: Boolean
+        get() = pendingAction != null
+
+    fun recordFailure(message: String, action: () -> Unit): RetryableError {
+        pendingAction = action
+        return RetryableError(id = idCounter.incrementAndGet(), message = message)
+    }
+
+    fun retry(isBusy: Boolean): Boolean {
+        if (isBusy) return false
+        val action = pendingAction ?: return false
+        pendingAction = null
+        action()
+        return true
+    }
+
+    fun clear() {
+        pendingAction = null
+    }
+}
+
+@Immutable
 data class TrackerUiState(
     val today: LocalDate = LocalDate.now(),
     val authStep: AuthStep = AuthStep.RESTORING,
@@ -84,7 +119,9 @@ data class TrackerUiState(
     val lastCreatedShareId: String? = null,
     val revokingShareId: String? = null,
     val syncLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val syncError: String? = null,
+    val retryableError: RetryableError? = null,
     val conflictNotice: ConflictNotice? = null,
     val deletionPending: Boolean = false,
     val requiresReauthForDeletion: Boolean = false,
@@ -114,20 +151,21 @@ data class TrackerUiState(
     val lumiError: String? = null,
     val lumiShareCycleContext: Boolean = true
 ) {
-    val activePeriods: List<PeriodRecord>
-        get() = periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
+    // Cached once per TrackerUiState instance to avoid reallocating lists/maps on every recomposition.
+    val activePeriods: List<PeriodRecord> =
+        periods.filter { !it.deleted }.sortedByDescending { it.startsOn }
 
-    val openPeriod: PeriodRecord?
-        get() = activePeriods.firstOrNull { it.endsOn == null }
+    val openPeriod: PeriodRecord? =
+        activePeriods.firstOrNull { it.endsOn == null }
 
-    val activeDailyLogsByDate: Map<String, DailyLogRecord>
-        get() = dailyLogs.filter { !it.deleted && it.hasAnyData }.associateBy { it.logDate }
+    val activeDailyLogsByDate: Map<String, DailyLogRecord> =
+        dailyLogs.filter { !it.deleted && it.hasAnyData }.associateBy { it.logDate }
 
     val effectiveIrregularMode: Boolean
         get() = onboarding.irregularMode || appPreferences.irregularMode
 
-    val lumiDelayedPeriodDays: Int?
-        get() = WellnessEngine.delayedPeriodDays(today, forecast, periods)
+    val lumiDelayedPeriodDays: Int? =
+        WellnessEngine.delayedPeriodDays(today, forecast, periods)
 }
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
@@ -142,6 +180,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private var liveHoroscope: CachedHoroscope? = null
     private var appLockConfig: AppLockConfig = AppLockConfig()
     private var lastLumiUserPrompt: String? = null
+    private val retryCoordinator = RetryActionCoordinator()
 
     private val _uiState = MutableStateFlow(TrackerUiState())
     val uiState: StateFlow<TrackerUiState> = _uiState.asStateFlow()
@@ -498,7 +537,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun refreshOwnerData(forceFullRefresh: Boolean = false) {
+    fun refreshOwnerData(forceFullRefresh: Boolean = false, isPullToRefresh: Boolean = false) {
         viewModelScope.launch {
             val today = LocalDate.now()
             val liveText = currentLiveText()
@@ -510,8 +549,10 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             }
             _uiState.update {
                 it.copy(
-                    syncLoading = true,
+                    syncLoading = if (isPullToRefresh) it.syncLoading else true,
+                    isRefreshing = if (isPullToRefresh) true else it.isRefreshing,
                     syncError = null,
+                    retryableError = null,
                     today = today,
                     initialSyncSkeleton = !it.onboardingLoaded,
                     cosmicReading = CosmicEngine.readingFor(it.userProfile, today, liveText)
@@ -521,16 +562,20 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
             when (val res = withValidToken { apiClient.getBootstrap(it, ifNoneMatchSyncVersion = sendIfNoneMatch) }) {
                 is ApiResult.NotModified -> {
+                    retryCoordinator.clear()
                     _uiState.update {
                         it.copy(
                             syncLoading = false,
+                            isRefreshing = false,
                             syncError = null,
+                            retryableError = null,
                             onboardingLoaded = true,
                             initialSyncSkeleton = false
                         )
                     }
                 }
                 is ApiResult.Success -> {
+                    retryCoordinator.clear()
                     val data = res.data
                     val syncedPrefs = if (data.onboarding.irregularMode != _uiState.value.appPreferences.irregularMode) {
                         _uiState.value.appPreferences.copy(irregularMode = data.onboarding.irregularMode).also {
@@ -542,7 +587,9 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             syncLoading = false,
+                            isRefreshing = false,
                             syncError = null,
+                            retryableError = null,
                             syncVersion = data.syncVersion,
                             onboarding = data.onboarding,
                             onboardingLoaded = true,
@@ -560,17 +607,27 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 is ApiResult.DeletionPending -> {
                     _uiState.update {
-                        it.copy(syncLoading = false, deletionPending = true, onboardingLoaded = true, initialSyncSkeleton = false)
+                        it.copy(syncLoading = false, isRefreshing = false, deletionPending = true, onboardingLoaded = true, initialSyncSkeleton = false)
                     }
                 }
                 is ApiResult.NetworkError -> {
-                    _uiState.update { it.copy(syncLoading = false, initialSyncSkeleton = false, syncError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) {
+                        refreshOwnerData(forceFullRefresh = forceFullRefresh, isPullToRefresh = isPullToRefresh)
+                    }
+                    _uiState.update { it.copy(syncLoading = false, isRefreshing = false, initialSyncSkeleton = false, syncError = res.message, retryableError = retryErr) }
                 }
                 is ApiResult.Error -> {
-                    _uiState.update { it.copy(syncLoading = false, initialSyncSkeleton = false, syncError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) {
+                        refreshOwnerData(forceFullRefresh = forceFullRefresh, isPullToRefresh = isPullToRefresh)
+                    }
+                    _uiState.update { it.copy(syncLoading = false, isRefreshing = false, initialSyncSkeleton = false, syncError = res.message, retryableError = retryErr) }
                 }
                 else -> {
-                    _uiState.update { it.copy(syncLoading = false, initialSyncSkeleton = false) }
+                    val msg = "Could not refresh right now. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) {
+                        refreshOwnerData(forceFullRefresh = forceFullRefresh, isPullToRefresh = isPullToRefresh)
+                    }
+                    _uiState.update { it.copy(syncLoading = false, isRefreshing = false, initialSyncSkeleton = false, retryableError = retryErr) }
                 }
             }
         }
@@ -778,10 +835,16 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(syncLoading = false, deletionPending = true) }
                 }
                 is ApiResult.NetworkError -> {
-                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) {
+                        upsertPeriod(id, startsOn, endsOn, expectedRevision, deleted, successMessage)
+                    }
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message, retryableError = retryErr) }
                 }
                 is ApiResult.Error -> {
-                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) {
+                        upsertPeriod(id, startsOn, endsOn, expectedRevision, deleted, successMessage)
+                    }
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message, retryableError = retryErr) }
                 }
                 else -> {
                     _uiState.update { it.copy(syncLoading = false) }
@@ -909,15 +972,23 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(syncLoading = false, deletionPending = true) }
                 }
                 is ApiResult.NetworkError -> {
+                    val msg = "Saved locally. Tap Retry when back online."
+                    val retryErr = retryCoordinator.recordFailure(msg) {
+                        upsertDailyLog(logDate, flow, pain, moodMask, symptomMask, customTags, note, deleted)
+                    }
                     _uiState.update {
                         it.copy(
                             syncLoading = false,
-                            syncError = "Saved locally (offline). Will sync when connected."
+                            syncError = msg,
+                            retryableError = retryErr
                         )
                     }
                 }
                 is ApiResult.Error -> {
-                    _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) {
+                        upsertDailyLog(logDate, flow, pain, moodMask, symptomMask, customTags, note, deleted)
+                    }
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message, retryableError = retryErr) }
                 }
                 else -> {
                     _uiState.update { it.copy(syncLoading = false) }
@@ -1123,10 +1194,25 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 }
-                is ApiResult.RateLimited -> _uiState.update { it.copy(syncLoading = false, syncError = "Too many invites. Wait a moment and try again.") }
-                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, syncError = res.message) }
-                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, syncError = "Could not create invite. Please try again.") }
-                else -> _uiState.update { it.copy(syncLoading = false, syncError = "Could not create invite. Please try again.") }
+                is ApiResult.RateLimited -> {
+                    val msg = "Too many invites. Wait a moment and try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { createShare(showWindow, showCare, supportRequest) }
+                    _uiState.update { it.copy(syncLoading = false, syncError = msg, retryableError = retryErr) }
+                }
+                is ApiResult.NetworkError -> {
+                    val retryErr = retryCoordinator.recordFailure(res.message) { createShare(showWindow, showCare, supportRequest) }
+                    _uiState.update { it.copy(syncLoading = false, syncError = res.message, retryableError = retryErr) }
+                }
+                is ApiResult.Error -> {
+                    val msg = "Could not create invite. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { createShare(showWindow, showCare, supportRequest) }
+                    _uiState.update { it.copy(syncLoading = false, syncError = msg, retryableError = retryErr) }
+                }
+                else -> {
+                    val msg = "Could not create invite. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { createShare(showWindow, showCare, supportRequest) }
+                    _uiState.update { it.copy(syncLoading = false, syncError = msg, retryableError = retryErr) }
+                }
             }
         }
     }
@@ -1156,8 +1242,15 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     persistOwnerCache()
                 }
-                is ApiResult.NetworkError -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = res.message) }
-                is ApiResult.Error -> _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = "Could not update sharing. Please try again.") }
+                is ApiResult.NetworkError -> {
+                    val retryErr = retryCoordinator.recordFailure(res.message) { updateShare(shareId, showWindow, showCare, supportRequest) }
+                    _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = res.message, retryableError = retryErr) }
+                }
+                is ApiResult.Error -> {
+                    val msg = "Could not update sharing. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { updateShare(shareId, showWindow, showCare, supportRequest) }
+                    _uiState.update { it.copy(syncLoading = false, shares = previousShares, syncError = msg, retryableError = retryErr) }
+                }
                 else -> _uiState.update { it.copy(syncLoading = false, shares = previousShares) }
             }
         }
@@ -1181,22 +1274,35 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     persistOwnerCache()
                 }
-                is ApiResult.NetworkError -> _uiState.update {
-                    it.copy(syncLoading = false, revokingShareId = null, syncError = res.message)
+                is ApiResult.NetworkError -> {
+                    val retryErr = retryCoordinator.recordFailure(res.message) { revokeShare(shareId) }
+                    _uiState.update {
+                        it.copy(syncLoading = false, revokingShareId = null, syncError = res.message, retryableError = retryErr)
+                    }
                 }
-                is ApiResult.Error -> _uiState.update {
-                    it.copy(
-                        syncLoading = false,
-                        revokingShareId = null,
-                        syncError = if (wasPending) "Could not cancel invite. Please try again." else "Could not stop sharing. Please try again."
-                    )
+                is ApiResult.Error -> {
+                    val msg = if (wasPending) "Could not cancel invite. Please try again." else "Could not stop sharing. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { revokeShare(shareId) }
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            revokingShareId = null,
+                            syncError = msg,
+                            retryableError = retryErr
+                        )
+                    }
                 }
-                else -> _uiState.update {
-                    it.copy(
-                        syncLoading = false,
-                        revokingShareId = null,
-                        syncError = if (wasPending) "Could not cancel invite. Please try again." else "Could not stop sharing. Please try again."
-                    )
+                else -> {
+                    val msg = if (wasPending) "Could not cancel invite. Please try again." else "Could not stop sharing. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { revokeShare(shareId) }
+                    _uiState.update {
+                        it.copy(
+                            syncLoading = false,
+                            revokingShareId = null,
+                            syncError = msg,
+                            retryableError = retryErr
+                        )
+                    }
                 }
             }
         }
@@ -1236,13 +1342,17 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(partnerLoading = false, partnerError = "Too many tries. Wait a moment and try again.") }
                 }
                 is ApiResult.NetworkError -> {
-                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) { redeemInviteToken(rawInput) }
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message, retryableError = retryErr) }
                 }
                 is ApiResult.Error -> {
-                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message) }
+                    val retryErr = retryCoordinator.recordFailure(res.message) { redeemInviteToken(rawInput) }
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = res.message, retryableError = retryErr) }
                 }
                 else -> {
-                    _uiState.update { it.copy(partnerLoading = false, partnerError = "Could not accept invite. Please try again.") }
+                    val msg = "Could not accept invite. Please try again."
+                    val retryErr = retryCoordinator.recordFailure(msg) { redeemInviteToken(rawInput) }
+                    _uiState.update { it.copy(partnerLoading = false, partnerError = msg, retryableError = retryErr) }
                 }
             }
         }
@@ -1268,23 +1378,29 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
             }
             if (viewRes is ApiResult.NetworkError) {
                 // Offline clears partner view per privacy spec.
+                val msg = "You are offline. Connect to refresh."
+                val retryErr = retryCoordinator.recordFailure(msg) { refreshPartnerView(overrideShareId) }
                 _uiState.update {
                     it.copy(
                         partnerLoading = false,
                         partnerSharedView = null,
                         partnerSharedCare = null,
-                        partnerError = "You are offline. Connect to refresh."
+                        partnerError = msg,
+                        retryableError = retryErr
                     )
                 }
                 return@launch
             }
             if (viewRes !is ApiResult.Success) {
+                val msg = (viewRes as? ApiResult.Error)?.message ?: "Could not load partner view. Please try again."
+                val retryErr = retryCoordinator.recordFailure(msg) { refreshPartnerView(overrideShareId) }
                 _uiState.update {
                     it.copy(
                         partnerLoading = false,
                         partnerSharedView = null,
                         partnerSharedCare = null,
-                        partnerError = (viewRes as? ApiResult.Error)?.message ?: "Could not load partner view. Please try again."
+                        partnerError = msg,
+                        retryableError = retryErr
                     )
                 }
                 return@launch
@@ -1680,7 +1796,29 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissBanner() {
-        _uiState.update { it.copy(statusBanner = null, syncError = null, partnerError = null, conflictNotice = null) }
+        retryCoordinator.clear()
+        _uiState.update {
+            it.copy(
+                statusBanner = null,
+                syncError = null,
+                partnerError = null,
+                retryableError = null,
+                conflictNotice = null
+            )
+        }
+    }
+
+    fun retryLastFailedAction() {
+        val state = _uiState.value
+        val busy = state.syncLoading || state.isRefreshing || state.partnerLoading
+        if (retryCoordinator.retry(isBusy = busy)) {
+            _uiState.update { it.copy(retryableError = null, syncError = null, partnerError = null) }
+        }
+    }
+
+    fun dismissRetryError() {
+        retryCoordinator.clear()
+        _uiState.update { it.copy(retryableError = null) }
     }
 
     fun reportAuthUiError(message: String) {

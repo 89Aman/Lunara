@@ -28,9 +28,10 @@ val supabaseUrl = configValue("LUNARA_SUPABASE_URL", "http://10.0.2.2:8081")
 val supabaseAnonKey = configValue("LUNARA_SUPABASE_ANON_KEY", "local-dev-anon-key")
 val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara.app")
 val sentryDsn = configValue("LUNARA_SENTRY_DSN", "")
+val updateRepo = configValue("LUNARA_UPDATE_REPO", "89Aman/Lunara")
 
-val ciVersionCode = configValue("LUNARA_VERSION_CODE", "6").toIntOrNull() ?: 6
-val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.0.0")
+val ciVersionCode = configValue("LUNARA_VERSION_CODE", "7").toIntOrNull() ?: 7
+val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.0.1")
 
 val releaseKeystorePath = configValue("LUNARA_KEYSTORE_PATH", "")
 val releaseKeystorePassword = configValue("LUNARA_KEYSTORE_PASSWORD", "")
@@ -61,6 +62,7 @@ android {
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${escapeBuildConfig(supabaseAnonKey)}\"")
         buildConfigField("String", "APP_LINK_HOST", "\"${escapeBuildConfig(appLinkHost)}\"")
         buildConfigField("String", "SENTRY_DSN", "\"${escapeBuildConfig(sentryDsn)}\"")
+        buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfig(updateRepo)}\"")
 
         manifestPlaceholders["appLinkHost"] = appLinkHost
 

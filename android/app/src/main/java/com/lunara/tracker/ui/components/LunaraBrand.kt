@@ -21,7 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -142,7 +142,7 @@ fun LunaraWordmark(
 fun LunaraBrandHeader(
     modifier: Modifier = Modifier,
     tint: Color = LunaraColors.IndigoDeep,
-    showMoon: Boolean = true
+    showMoon: Boolean = false
 ) {
     Row(
         modifier = modifier,
@@ -174,8 +174,12 @@ fun LunaraRoundLogo(
     borderColor: Color = LunaraColors.LunarGold,
     animateGlow: Boolean = true
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "lunara_round_logo_pulse")
-    val animatedGlowAlpha by pulseTransition.animateFloat(
+    val pulseTransition = if (animateGlow) {
+        rememberInfiniteTransition(label = "lunara_round_logo_pulse")
+    } else {
+        null
+    }
+    val glowAlphaState = pulseTransition?.animateFloat(
         initialValue = 0.16f,
         targetValue = 0.34f,
         animationSpec = infiniteRepeatable(
@@ -184,7 +188,7 @@ fun LunaraRoundLogo(
         ),
         label = "glow_alpha"
     )
-    val animatedScale by pulseTransition.animateFloat(
+    val badgeScaleState = pulseTransition?.animateFloat(
         initialValue = 0.99f,
         targetValue = 1.02f,
         animationSpec = infiniteRepeatable(
@@ -194,14 +198,12 @@ fun LunaraRoundLogo(
         label = "pulse_scale"
     )
 
-    val glowAlpha = if (animateGlow) animatedGlowAlpha else 0.2f
-    val badgeScale = if (animateGlow) animatedScale else 1f
-
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(size)) {
+            val glowAlpha = glowAlphaState?.value ?: 0.2f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -220,7 +222,11 @@ fun LunaraRoundLogo(
         Box(
             modifier = Modifier
                 .size(size * 0.84f)
-                .scale(badgeScale)
+                .graphicsLayer {
+                    val s = badgeScaleState?.value ?: 1f
+                    scaleX = s
+                    scaleY = s
+                }
                 .clip(CircleShape)
                 .background(LunaraColors.IndigoDeep)
                 .border(
