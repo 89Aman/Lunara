@@ -52,8 +52,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -547,7 +547,7 @@ private fun LumiMessageBubble(
 @Composable
 private fun LumiTypingBubble() {
     val transition = rememberInfiniteTransition(label = "lumi_typing")
-    val dot1 by transition.animateFloat(
+    val dot1 = transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(
@@ -556,7 +556,7 @@ private fun LumiTypingBubble() {
         ),
         label = "dot1"
     )
-    val dot2 by transition.animateFloat(
+    val dot2 = transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(
@@ -565,7 +565,7 @@ private fun LumiTypingBubble() {
         ),
         label = "dot2"
     )
-    val dot3 by transition.animateFloat(
+    val dot3 = transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(
@@ -594,11 +594,11 @@ private fun LumiTypingBubble() {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(dot1, dot2, dot3).forEach { alpha ->
+                listOf(dot1, dot2, dot3).forEach { alphaState ->
                     Box(
                         modifier = Modifier
                             .size(6.dp)
-                            .alpha(alpha)
+                            .graphicsLayer { alpha = alphaState.value }
                             .background(LunaraColors.LunarGold, CircleShape)
                     )
                 }

@@ -151,8 +151,11 @@ fun CosmosScreen(
         }
 
         item {
+            val tips = remember(wellnessFeed, currentPhase) {
+                WellnessEngine.prioritizedTips(wellnessFeed, currentPhase).take(3)
+            }
             CaringTipsCard(
-                tips = WellnessEngine.prioritizedTips(wellnessFeed, currentPhase).take(3),
+                tips = tips,
                 suggestions = wellnessFeed.suggestions.take(3)
             )
         }
@@ -381,76 +384,6 @@ fun CosmosScreen(
             }
         }
     }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PersonalTypeCard(cosmicReading: CosmicReading) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.IndigoDeep)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            LunaraColors.IndigoDeep,
-                            LunaraColors.IndigoNight,
-                            LunaraColors.IndigoMid
-                        )
-                    )
-                )
-                .padding(20.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        color = LunaraColors.LunarGold.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, LunaraColors.LunarGold.copy(alpha = 0.5f))
-                    ) {
-                        Text(
-                            text = cosmicReading.zodiacLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = LunaraColors.LunarGold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                    cosmicReading.zodiac?.let { sign ->
-                        Surface(
-                            color = LunaraColors.StarGlow.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, LunaraColors.StarGlow.copy(alpha = 0.35f))
-                        ) {
-                            Text(
-                                text = "${sign.element} Element",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = LunaraColors.StarGlow,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = cosmicReading.personalType.title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = LunaraColors.LunarGold
-                )
-                Text(
-                    text = cosmicReading.personalType.summary,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-            }
-        }
     }
 }
 
