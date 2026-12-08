@@ -174,7 +174,7 @@ fun TodayScreen(
             val layout = rememberLunaraLayout()
 
             PullToRefreshBox(
-                isRefreshing = uiState.syncLoading,
+                isRefreshing = uiState.isRefreshing,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
@@ -192,7 +192,7 @@ fun TodayScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing)
                 ) {
-                    item {
+                    item(key = "today_header", contentType = "header") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,7 +209,7 @@ fun TodayScreen(
                                     animated = false
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    LunaraBrandHeader(showMoon = false)
+                                    LunaraBrandHeader()
                                     Text(
                                         text = uiState.today.format(TodayHeaderFormatter),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -789,9 +789,7 @@ private fun ForecastHeroCard(
     cycleLength: Int = 28
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)

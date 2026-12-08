@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +63,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.WbTwilight
@@ -69,6 +72,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -105,9 +109,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.lunara.tracker.data.AppLockManager
+import com.lunara.tracker.data.AppUpdateInfo
+import com.lunara.tracker.data.AppUpdateManager
+import com.lunara.tracker.data.InstallLaunchResult
 import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.domain.CycleInsightsEngine
 import com.lunara.tracker.domain.DoctorReportPdfGenerator
+import com.lunara.tracker.ui.components.AppUpdateDialog
 import com.lunara.tracker.ui.components.CapturedScreenshot
 import com.lunara.tracker.ui.components.CycleVisualStage
 import com.lunara.tracker.ui.components.DailyCheckInSheet
@@ -163,6 +171,12 @@ fun LunaraApp(
     var suppressNextAutoLock by remember { mutableStateOf(false) }
     var browserTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var checkingForUpdates by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf(0f) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -206,6 +220,13 @@ fun LunaraApp(
     LaunchedEffect(Unit) {
         if (uiState.appPreferences.launchChimeEnabled) {
             coroutineScope.launch { LaunchChimePlayer.playWarmLaunchChime(context) }
+        }
+        coroutineScope.launch {
+            AppUpdateManager.checkForUpdate().onSuccess { info ->
+                if (info != null) {
+                    availableUpdate = info
+                }
+            }
         }
         delay(LunaraMotion.SplashHoldMs)
         showSplash = false
@@ -414,13 +435,16 @@ fun LunaraApp(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     activeTab = tab
                                     coroutineScope.launch {
-                                        pagerState.animateScrollToPage(tab.ordinal)
+                                        pagerState.scrollToPage(tab.ordinal)
                                     }
                                 }
                             }
                         )
                     }
                 ) { innerPadding ->
+                    val onPullToRefresh = remember(viewModel) {
+                        { viewModel.refreshOwnerData(isPullToRefresh = true) }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -428,7 +452,7 @@ fun LunaraApp(
                     ) {
                         HorizontalPager(
                             state = pagerState,
-                            beyondViewportPageCount = 1,
+                            beyondViewportPageCount = 0,
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             val tab = LunaraTab.entries[page]
@@ -441,12 +465,15 @@ fun LunaraApp(
                                     onAddPeriod = { creatingPeriodDateIso = uiState.today.toString() },
                                     onEditPeriod = { editingPeriod = it },
                                     onDeletePeriod = handleDeletePeriod,
-                                    onRefresh = viewModel::refreshOwnerData,
+                                    onRefresh = onPullToRefresh,
                                     onOpenSettings = { showSettings = true },
                                     onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
                                     onQuickLogToday = viewModel::quickLogToday,
                                     onOpenInsights = { showInsights = true },
-                                    onOpenCalendar = { activeTab = LunaraTab.CALENDAR },
+                                    onOpenCalendar = {
+                                        activeTab = LunaraTab.CALENDAR
+                                        coroutineScope.launch { pagerState.scrollToPage(LunaraTab.CALENDAR.ordinal) }
+                                    },
                                     onTalkWithLumi = {
                                         showLumiSheet = true
                                         viewModel.openLumiWithDelayedPeriodPrompt()
@@ -462,6 +489,7 @@ fun LunaraApp(
                                     onDeletePeriod = handleDeletePeriod,
                                     onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
                                     onOpenInsights = { showInsights = true },
+                                    onRefresh = onPullToRefresh,
                                     appPreferences = uiState.appPreferences,
                                     listState = calendarListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
@@ -475,6 +503,7 @@ fun LunaraApp(
                                     onToggleCareCategoryHidden = viewModel::toggleCareCategoryHidden,
                                     onRedeemInvite = viewModel::redeemInviteToken,
                                     onRefreshPartnerView = { viewModel.refreshPartnerView() },
+                                    onRefresh = onPullToRefresh,
                                     onLeavePartnerShare = viewModel::leavePartnerShare,
                                     onInviteCopied = {
                                         viewModel.clearDisplayedInviteToken()
@@ -491,6 +520,8 @@ fun LunaraApp(
                                     cosmicReading = uiState.cosmicReading,
                                     onSaveProfile = viewModel::saveProfile,
                                     horoscopeLoading = uiState.horoscopeLoading,
+                                    isRefreshing = uiState.isRefreshing,
+                                    onRefresh = onPullToRefresh,
                                     wellnessFeed = uiState.wellnessFeed,
                                     currentPhase = currentPhase,
                                     onOpenArticle = { title, url ->
@@ -499,6 +530,68 @@ fun LunaraApp(
                                     }
                                 )
                             }
+                            }
+                        }
+
+                        // Unified in-app Retry banner whenever any API call fails.
+                        val retryError = uiState.retryableError
+                        if (retryError != null) {
+                            Surface(
+                                color = LunaraColors.PeriodRoseTint,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, LunaraColors.PeriodRose.copy(alpha = 0.35f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = LunaraColors.PeriodRose,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = retryError.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF5B1629),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = viewModel::retryLastFailedAction,
+                                        enabled = !uiState.syncLoading && !uiState.isRefreshing && !uiState.partnerLoading,
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LunaraColors.IndigoNight,
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "Retry",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = viewModel::dismissRetryError,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Dismiss error",
+                                            tint = Color(0xFF5B1629),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -657,6 +750,30 @@ fun LunaraApp(
                                 showFeedbackSheet = true
                             }
                         },
+                        onCheckForUpdates = {
+                            if (!checkingForUpdates) {
+                                checkingForUpdates = true
+                                coroutineScope.launch {
+                                    val result = AppUpdateManager.checkForUpdate()
+                                    checkingForUpdates = false
+                                    result.onSuccess { info ->
+                                        if (info != null) {
+                                            showSettings = false
+                                            updateStatusMessage = null
+                                            downloadedApkFile = null
+                                            availableUpdate = info
+                                        } else {
+                                            snackbarHostState.showSnackbar("You are on the latest version.")
+                                        }
+                                    }.onFailure { err ->
+                                        snackbarHostState.showSnackbar(
+                                            err.message ?: "Could not check for updates right now."
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        checkingForUpdates = checkingForUpdates,
                         onOpenLegal = {
                             showSettings = false
                             showLegalDocs = true
@@ -667,6 +784,71 @@ fun LunaraApp(
                 if (showLegalDocs) {
                     LegalDocsSheet(
                         onDismiss = { showLegalDocs = false }
+                    )
+                }
+
+                val pendingUpdate = availableUpdate
+                if (pendingUpdate != null && !showSplash) {
+                    AppUpdateDialog(
+                        updateInfo = pendingUpdate,
+                        downloading = downloadingUpdate,
+                        downloadProgress = updateProgress,
+                        statusMessage = updateStatusMessage,
+                        onDownloadAndInstall = {
+                            if (downloadingUpdate) return@AppUpdateDialog
+                            val existingApk = downloadedApkFile?.takeIf { it.exists() }
+                            if (existingApk != null) {
+                                suppressNextAutoLock = true
+                                when (AppUpdateManager.installApk(context, existingApk)) {
+                                    InstallLaunchResult.LAUNCHED_INSTALLER -> {
+                                        availableUpdate = null
+                                        updateStatusMessage = null
+                                    }
+                                    InstallLaunchResult.NEEDS_INSTALL_PERMISSION -> {
+                                        updateStatusMessage = "Allow \"Install unknown apps\" for Lunara, then tap Update now again."
+                                    }
+                                    InstallLaunchResult.FAILED -> {
+                                        updateStatusMessage = "Could not open the Android installer."
+                                    }
+                                }
+                                return@AppUpdateDialog
+                            }
+                            downloadingUpdate = true
+                            updateProgress = 0f
+                            updateStatusMessage = null
+                            coroutineScope.launch {
+                                val res = AppUpdateManager.downloadUpdateApk(
+                                    context = context,
+                                    info = pendingUpdate,
+                                    onProgress = { p -> updateProgress = p }
+                                )
+                                downloadingUpdate = false
+                                res.onSuccess { apkFile ->
+                                    downloadedApkFile = apkFile
+                                    suppressNextAutoLock = true
+                                    when (AppUpdateManager.installApk(context, apkFile)) {
+                                        InstallLaunchResult.LAUNCHED_INSTALLER -> {
+                                            availableUpdate = null
+                                            updateStatusMessage = null
+                                        }
+                                        InstallLaunchResult.NEEDS_INSTALL_PERMISSION -> {
+                                            updateStatusMessage = "Allow \"Install unknown apps\" for Lunara, then tap Update now again."
+                                        }
+                                        InstallLaunchResult.FAILED -> {
+                                            updateStatusMessage = "Could not open the Android installer."
+                                        }
+                                    }
+                                }.onFailure { err ->
+                                    updateStatusMessage = err.message ?: "Download failed. Please try again."
+                                }
+                            }
+                        },
+                        onDismiss = {
+                            if (!downloadingUpdate) {
+                                availableUpdate = null
+                                updateStatusMessage = null
+                            }
+                        }
                     )
                 }
 

@@ -40,6 +40,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -73,7 +75,7 @@ import java.time.LocalDate
 
 private val CosmosLanguages = listOf("English", "Hindi", "Spanish")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CosmosScreen(
     userProfile: UserProfile,
@@ -81,6 +83,8 @@ fun CosmosScreen(
     onSaveProfile: (UserProfile) -> Unit,
     modifier: Modifier = Modifier,
     horoscopeLoading: Boolean = false,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     wellnessFeed: WellnessFeed = WellnessEngine.defaultFeed,
     currentPhase: CyclePhase = CyclePhase.NONE,
     onOpenArticle: ((title: String, url: String) -> Unit)? = null
@@ -107,7 +111,9 @@ fun CosmosScreen(
 
     val layout = rememberLunaraLayout()
 
-    Box(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         modifier = modifier
             .fillMaxSize()
             .background(LunaraColors.MoonCream),
@@ -123,7 +129,7 @@ fun CosmosScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(layout.sectionSpacing)
         ) {
-            item {
+            item(key = "cosmos_header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

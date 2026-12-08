@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +89,7 @@ private val KnownCareCategories = listOf(
 private val SectionShape = RoundedCornerShape(16.dp)
 private val ControlShape = RoundedCornerShape(999.dp)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PartnerScreen(
     uiState: TrackerUiState,
@@ -96,6 +99,7 @@ fun PartnerScreen(
     onToggleCareCategoryHidden: (category: String, hidden: Boolean) -> Unit,
     onRedeemInvite: (String) -> Unit,
     onRefreshPartnerView: () -> Unit,
+    onRefresh: () -> Unit = {},
     onLeavePartnerShare: () -> Unit,
     onInviteCopied: () -> Unit,
     onDismissError: () -> Unit = {},
@@ -124,7 +128,11 @@ fun PartnerScreen(
 
     val layout = rememberLunaraLayout()
 
-    Box(
+    PullToRefreshBox(
+        isRefreshing = if (selectedMode == 0) uiState.isRefreshing else uiState.partnerLoading,
+        onRefresh = {
+            if (selectedMode == 0) onRefresh() else onRefreshPartnerView()
+        },
         modifier = modifier
             .fillMaxSize()
             .background(LunaraColors.MoonCream),
@@ -140,7 +148,7 @@ fun PartnerScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "partner_header", contentType = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = "Partner Sharing",
@@ -199,9 +207,7 @@ fun PartnerScreen(
 
                     SectionCard {
                         Column(
-                            modifier = Modifier
-                                .padding(18.dp)
-                                .animateContentSize(),
+                            modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -398,9 +404,7 @@ fun PartnerScreen(
                 item {
                     SectionCard {
                         Column(
-                            modifier = Modifier
-                                .padding(18.dp)
-                                .animateContentSize(),
+                            modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
@@ -818,9 +822,7 @@ private fun ShareListSection(
 ) {
     SectionCard {
         Column(
-            modifier = Modifier
-                .padding(18.dp)
-                .animateContentSize(),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
