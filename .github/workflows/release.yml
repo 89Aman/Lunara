@@ -1,4 +1,4 @@
-name: Build & Auto Release
+name: Build & Test CI
 
 on:
   push:
@@ -92,14 +92,10 @@ jobs:
           npm test
 
   android:
-    name: Android Test & APK Build
+    name: Android Test & Build
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
-    outputs:
-      release_tag: ${{ steps.meta.outputs.release_tag }}
-      apk_name: ${{ steps.meta.outputs.apk_name }}
-      build_kind: ${{ steps.meta.outputs.build_kind }}
     steps:
       - name: Checkout repository (SHA-256)
         working-directory: .
@@ -121,129 +117,8 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Compute version metadata
-        id: meta
-        env:
-          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
-        run: |
-          BASE_VERSION=$(grep -oE 'configValue\("LUNARA_VERSION_NAME",\s*"[^"]+"\)' android/app/build.gradle.kts | sed -E 's/.*"([^"]+)"\)/\1/' | head -n1)
-          BASE_VERSION="${BASE_VERSION:-1.5.0}"
-          VERSION_CODE=$((10 + ${{ github.run_number }}))
-          RELEASE_TAG="v${BASE_VERSION}-r${{ github.run_number }}"
-
-          if [ "$HAS_KEYSTORE" = "true" ]; then
-            BUILD_KIND="release"
-            APK_NAME="lunara-${RELEASE_TAG}.apk"
-          else
-            BUILD_KIND="debug"
-            APK_NAME="lunara-${RELEASE_TAG}-debug.apk"
-          fi
-
-          echo "version_name=${BASE_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "build_kind=${BUILD_KIND}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-
-      - name: Run Android unit tests
+      - name: Run Android unit tests and debug build
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon
-
-      - name: Decode release keystore (if configured)
-        if: github.event_name == 'push' && steps.meta.outputs.build_kind == 'release'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/lunara-release.jks"
-
-      - name: Build Android APK
-        if: github.event_name == 'push'
-        working-directory: android
-        env:
-          LUNARA_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
-          LUNARA_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          LUNARA_API_BASE_URL: ${{ vars.LUNARA_API_BASE_URL || secrets.LUNARA_API_BASE_URL }}
-          LUNARA_SUPABASE_URL: ${{ vars.LUNARA_SUPABASE_URL || secrets.LUNARA_SUPABASE_URL }}
-          LUNARA_SUPABASE_ANON_KEY: ${{ vars.LUNARA_SUPABASE_ANON_KEY || secrets.LUNARA_SUPABASE_ANON_KEY }}
-          LUNARA_APP_LINK_HOST: ${{ vars.LUNARA_APP_LINK_HOST || 'lunara.app' }}
-          LUNARA_KEYSTORE_PATH: ${{ steps.meta.outputs.build_kind == 'release' && format('{0}/lunara-release.jks', runner.temp) || '' }}
-          LUNARA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          LUNARA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          LUNARA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ "${{ steps.meta.outputs.build_kind }}" = "release" ]; then
-            ./gradlew :app:assembleRelease --no-daemon
-            SRC_APK="app/build/outputs/apk/release/app-release.apk"
-          else
-            ./gradlew :app:assembleDebug --no-daemon
-            SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
-          fi
-          mkdir -p "${{ runner.temp }}/release-assets"
-          cp "$SRC_APK" "${{ runner.temp }}/release-assets/${{ steps.meta.outputs.apk_name }}"
-          (cd "${{ runner.temp }}/release-assets" && sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256")
-
-      - name: Upload APK artifact for release
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@v4
-        with:
-          name: lunara-apk
-          path: ${{ runner.temp }}/release-assets/*
-          retention-days: 1
-
-  release:
-    name: Publish GitHub Release
-    needs: [backend, android]
-    if: |
-      always() &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      (needs.backend.result == 'success' || needs.backend.result == 'skipped') &&
-      needs.android.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      models: read
-    steps:
-      - name: Checkout repository (SHA-256)
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git clone --no-checkout "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
-          git fetch --tags origin "${{ github.sha }}"
-          git checkout --detach "${{ github.sha }}"
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Download APK artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: lunara-apk
-          path: release-assets
-
-      - name: Generate plain-English AI release notes
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.android.outputs.release_tag }}
-        run: |
-          node .github/scripts/generate-release-notes.mjs \
-            --tag "${{ needs.android.outputs.release_tag }}" \
-            --out release-notes.md
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ needs.android.outputs.release_tag }}"
-          gh release create "$TAG" \
-            "release-assets/${{ needs.android.outputs.apk_name }}" \
-            "release-assets/${{ needs.android.outputs.apk_name }}.sha256" \
-            --title "Lunara ${TAG}" \
-            --notes-file release-notes.md \
-            --target "${{ github.sha }}"
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon

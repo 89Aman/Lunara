@@ -14,10 +14,10 @@ val localProps = Properties().apply {
 }
 
 fun configValue(key: String, defaultValue: String): String {
-    val fromGradle = providers.gradleProperty(key).orNull
-    val fromEnv = System.getenv(key)
-    val fromLocal = localProps.getProperty(key)
-    return (fromGradle ?: fromEnv ?: fromLocal ?: defaultValue).trim()
+    val fromGradle = providers.gradleProperty(key).orNull?.trim()?.takeIf { it.isNotEmpty() }
+    val fromEnv = System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+    val fromLocal = localProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+    return fromGradle ?: fromEnv ?: fromLocal ?: defaultValue
 }
 
 fun escapeBuildConfig(value: String): String =

@@ -292,10 +292,16 @@ fun LunaraApp(
                     onGoogleSignIn = {
                         coroutineScope.launch {
                             val oauthUrl = viewModel.prepareGoogleSignInUrl()
+                            if (!oauthUrl.startsWith("https://") && !oauthUrl.startsWith("http://")) {
+                                viewModel.reportAuthUiError("Sign-in is not configured in this build. Please update the app.")
+                                return@launch
+                            }
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl)).apply {
                                 addCategory(Intent.CATEGORY_BROWSABLE)
                             }
-                            runCatching { context.startActivity(intent) }
+                            runCatching { context.startActivity(intent) }.onFailure {
+                                viewModel.reportAuthUiError("Could not open browser for Google sign-in. Please try again.")
+                            }
                         }
                     }
                 )

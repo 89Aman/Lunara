@@ -1683,6 +1683,10 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(statusBanner = null, syncError = null, partnerError = null, conflictNotice = null) }
     }
 
+    fun reportAuthUiError(message: String) {
+        _uiState.update { it.copy(authLoading = false, authError = message) }
+    }
+
     private suspend fun persistOwnerCache() {
         val state = _uiState.value
         val userId = state.session?.userId ?: return
