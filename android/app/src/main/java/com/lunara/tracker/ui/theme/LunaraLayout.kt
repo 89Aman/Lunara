@@ -34,22 +34,22 @@ fun rememberLunaraLayout(): LunaraLayoutSpec {
         when {
             widthDp < 360 -> LunaraLayoutSpec(
                 widthClass = LunaraWidthClass.COMPACT,
-                horizontalPadding = 18.dp,
-                sectionSpacing = 16.dp,
+                horizontalPadding = 14.dp,
+                sectionSpacing = 12.dp,
                 maxContentWidth = 600.dp,
                 maxBottomBarWidth = 480.dp
             )
             widthDp < 600 -> LunaraLayoutSpec(
                 widthClass = LunaraWidthClass.MEDIUM,
-                horizontalPadding = 22.dp,
-                sectionSpacing = 20.dp,
+                horizontalPadding = 16.dp,
+                sectionSpacing = 14.dp,
                 maxContentWidth = 600.dp,
                 maxBottomBarWidth = 480.dp
             )
             else -> LunaraLayoutSpec(
                 widthClass = LunaraWidthClass.EXPANDED,
-                horizontalPadding = 28.dp,
-                sectionSpacing = 24.dp,
+                horizontalPadding = 22.dp,
+                sectionSpacing = 16.dp,
                 maxContentWidth = 600.dp,
                 maxBottomBarWidth = 520.dp
             )

@@ -717,7 +717,7 @@ private fun ShareListCard(
             )
             shares.forEach { share ->
                 Surface(
-                    color = LunaraColors.SurfaceSubtle,
+                    color = LunaraColors.PeriodRoseTint.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {

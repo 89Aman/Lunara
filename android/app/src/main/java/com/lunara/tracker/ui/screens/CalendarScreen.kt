@@ -36,14 +36,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -124,6 +126,7 @@ fun CalendarScreen(
         } else {
             var displayedMonth by remember { mutableStateOf(YearMonth.from(uiState.today)) }
             var selectedDate by remember { mutableStateOf(uiState.today) }
+            var showLegendDialog by remember { mutableStateOf(false) }
 
             val confirmedPeriods = uiState.activePeriods
             val dailyLogsByDate = uiState.activeDailyLogsByDate
@@ -375,61 +378,89 @@ fun CalendarScreen(
                         }
                     }
 
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LegendItem(
-                            label = "Light flow",
-                            fillColor = Color(0xFFF09BB0)
-                        )
-                        LegendItem(
-                            label = "Medium / Period",
-                            fillColor = LunaraColors.PeriodRose
-                        )
-                        LegendItem(
-                            label = "Heavy flow",
-                            fillColor = Color(0xFF821432)
-                        )
-                        LegendItem(
-                            label = "Predicted period",
-                            fillColor = LunaraColors.PredictedRoseTint,
-                            dashedBorderColor = LunaraColors.PredictedRose
-                        )
-                        if (appPreferences.showFertilityPhases) {
-                            LegendItem(
-                                label = "High pregnancy chance",
-                                fillColor = LunaraColors.CareSageTint,
-                                solidBorderColor = LunaraColors.CareSage
-                            )
-                        }
-                        LegendItem(
-                            label = "Follicular",
-                            fillColor = LunaraColors.IndigoTint,
-                            solidBorderColor = LunaraColors.IndigoSoft
-                        )
-                        LegendItem(
-                            label = "Luteal",
-                            fillColor = LunaraColors.LunarGold.copy(alpha = 0.55f),
-                            solidBorderColor = LunaraColors.LunarGold
-                        )
-                        LegendItem(
-                            label = "Spotting",
-                            fillColor = LunaraColors.PredictedRose
-                        )
-                        LegendItem(
-                            label = "Daily check-in",
-                            fillColor = LunaraColors.IndigoDeep
-                        )
-                    }
-
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp),
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LegendItem(label = "Period", fillColor = LunaraColors.PeriodRose)
+                            LegendItem(
+                                label = "Predicted",
+                                fillColor = LunaraColors.PredictedRoseTint,
+                                dashedBorderColor = LunaraColors.PredictedRose
+                            )
+                            LegendItem(label = "Check-in", fillColor = LunaraColors.IndigoDeep)
+                        }
+                        IconButton(
+                            onClick = { showLegendDialog = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                                contentDescription = "Calendar color key",
+                                tint = LunaraColors.InkSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (showLegendDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showLegendDialog = false },
+                            containerColor = LunaraColors.SurfaceWhite,
+                            title = { Text("Calendar Colors", style = MaterialTheme.typography.titleLarge) },
+                            text = {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LegendItem(label = "Light flow", fillColor = Color(0xFFF09BB0))
+                                    LegendItem(label = "Medium / Period", fillColor = LunaraColors.PeriodRose)
+                                    LegendItem(label = "Heavy flow", fillColor = Color(0xFF821432))
+                                    LegendItem(
+                                        label = "Predicted",
+                                        fillColor = LunaraColors.PredictedRoseTint,
+                                        dashedBorderColor = LunaraColors.PredictedRose
+                                    )
+                                    if (appPreferences.showFertilityPhases) {
+                                        LegendItem(
+                                            label = "Fertile window",
+                                            fillColor = LunaraColors.CareSageTint,
+                                            solidBorderColor = LunaraColors.CareSage
+                                        )
+                                    }
+                                    LegendItem(
+                                        label = "Follicular",
+                                        fillColor = LunaraColors.IndigoTint,
+                                        solidBorderColor = LunaraColors.IndigoSoft
+                                    )
+                                    LegendItem(
+                                        label = "Luteal",
+                                        fillColor = LunaraColors.LunarGold.copy(alpha = 0.55f),
+                                        solidBorderColor = LunaraColors.LunarGold
+                                    )
+                                    LegendItem(label = "Spotting", fillColor = LunaraColors.PredictedRose)
+                                    LegendItem(label = "Check-in", fillColor = LunaraColors.IndigoDeep)
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showLegendDialog = false }) {
+                                    Text("Done", color = LunaraColors.IndigoNight)
+                                }
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(color = LunaraColors.OutlineSoft)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
@@ -441,7 +472,8 @@ fun CalendarScreen(
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LunaraColors.PeriodRose.copy(alpha = 0.45f))
                         ) {
                             Text(
                                 text = if (periodForDate != null) "Edit period" else "Log period",
@@ -452,7 +484,8 @@ fun CalendarScreen(
                         OutlinedButton(
                             onClick = { onOpenDailyCheckIn(selectedDate) },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
                         ) {
                             Text(
                                 text = if (selectedDayLog != null) "Edit check-in" else "Check-in",
@@ -478,54 +511,6 @@ fun CalendarScreen(
                 onDeletePeriod = onDeletePeriod,
                 onOpenDailyCheckIn = onOpenDailyCheckIn
             )
-        }
-
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenInsights),
-                shape = RoundedCornerShape(LunaraMotion.CardRadius),
-                border = LunaraMotion.CardBorder,
-                colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Insights,
-                            contentDescription = null,
-                            tint = LunaraColors.IndigoDeep,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Personal Pattern Insights",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LunaraColors.InkPrimary
-                            )
-                            Text(
-                                text = "Phase symptom patterns & 1-page Doctor Visit PDF",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = LunaraColors.InkSecondary
-                            )
-                        }
-                    }
-                    TextButton(onClick = onOpenInsights) {
-                        Text("Open", color = LunaraColors.IndigoNight)
-                    }
-                }
-            }
         }
             }
             }
@@ -553,7 +538,7 @@ private fun SelectedDayInsightCard(
             .fillMaxWidth()
             .animateContentSize(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceSubtle),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
@@ -589,7 +574,7 @@ private fun SelectedDayInsightCard(
 
             if (dailyLog != null && dailyLog.hasAnyData) {
                 Surface(
-                    color = LunaraColors.SurfaceSubtle,
+                    color = LunaraColors.SurfaceWhite,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {

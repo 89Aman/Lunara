@@ -33,7 +33,6 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Settings
@@ -50,7 +49,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -128,7 +126,6 @@ fun TodayScreen(
             TodaySkeletonView()
         } else {
             val openPeriod = uiState.openPeriod
-            val recentPeriods = uiState.activePeriods.take(3)
             val todayLog = uiState.activeDailyLogsByDate[uiState.today.toString()]
             val usualLength = uiState.onboarding.usualCycleLength
                 ?: uiState.appPreferences.preferredCycleLength
@@ -212,7 +209,7 @@ fun TodayScreen(
                                     animated = false
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    LunaraBrandHeader()
+                                    LunaraBrandHeader(showMoon = false)
                                     Text(
                                         text = uiState.today.format(TodayHeaderFormatter),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -440,74 +437,6 @@ fun TodayScreen(
                             WomensHealthArticleStrip(
                                 articles = uiState.wellnessFeed.articles,
                                 onSelectArticle = { selectedArticle = it }
-                            )
-                        }
-                    }
-
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Recent Cycles",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = LunaraColors.InkPrimary
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = onAddPeriod,
-                                    enabled = !uiState.syncLoading,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = "Log past date",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = LunaraColors.IndigoNight
-                                    )
-                                }
-                                if (uiState.activePeriods.size > 3) {
-                                    TextButton(
-                                        onClick = onOpenCalendar,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "View all",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = LunaraColors.InkSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (recentPeriods.isEmpty()) {
-                        item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(LunaraMotion.CardRadius),
-                                border = LunaraMotion.CardBorder,
-                                colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                            ) {
-                                Text(
-                                    text = "No confirmed periods logged yet. Tap Log Period or Log past date to begin.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = LunaraColors.InkSecondary,
-                                    modifier = Modifier.padding(18.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        items(recentPeriods, key = { it.id }) { period ->
-                            PeriodRowCard(
-                                period = period,
-                                onClick = { onEditPeriod(period) },
-                                onDelete = { onDeletePeriod(period) }
                             )
                         }
                     }
@@ -807,8 +736,7 @@ private fun InsightsEntryRow(
             .fillMaxWidth()
             .clickable(onClick = onOpenInsights),
         shape = RoundedCornerShape(LunaraMotion.CardRadius),
-        border = LunaraMotion.CardBorder,
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.IndigoTint),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
@@ -1018,55 +946,6 @@ private fun ForecastHeroCard(
                     text = "Based on your logged cycles. Planning estimate only.",
                     style = MaterialTheme.typography.labelMedium,
                     color = LunaraColors.StarGlow.copy(alpha = 0.85f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PeriodRowCard(
-    period: PeriodRecord,
-    onClick: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(LunaraMotion.CardRadius),
-        border = LunaraMotion.CardBorder,
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = formatIsoDate(period.startsOn),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LunaraColors.InkPrimary
-                )
-                Text(
-                    text = if (period.endsOn != null) {
-                        "Ended ${formatIsoDate(period.endsOn)}"
-                    } else {
-                        "Ongoing — tap to set end date"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LunaraColors.InkSecondary
-                )
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "Delete period starting ${period.startsOn}",
-                    tint = LunaraColors.InkMuted
                 )
             }
         }

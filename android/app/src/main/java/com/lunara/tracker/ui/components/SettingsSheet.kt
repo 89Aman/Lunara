@@ -315,6 +315,15 @@ fun SettingsSheet(
                     )
 
                     PreferenceToggleRow(
+                        title = "Lumi cycle & check-in access",
+                        subtitle = "Let Lumi use your cycle stage and recent check-ins for personal answers",
+                        checked = appPreferences.lumiShareCycleData,
+                        onCheckedChange = { checked ->
+                            onUpdatePreferences(appPreferences.copy(lumiShareCycleData = checked))
+                        }
+                    )
+
+                    PreferenceToggleRow(
                         title = "Require PIN on launch & resume",
                         subtitle = if (hasPinConfigured) {
                             "Lock Lunara with your 4–6 digit PIN"

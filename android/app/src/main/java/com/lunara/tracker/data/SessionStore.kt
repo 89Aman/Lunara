@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -99,6 +100,7 @@ class SessionStore(
     private val userProfileKey = stringPreferencesKey("encrypted_user_profile_v1")
     private val cachedHoroscopeKey = stringPreferencesKey("encrypted_cached_horoscope_v1")
     private val appLockConfigKey = stringPreferencesKey("encrypted_app_lock_v1")
+    private val lumiShareCycleDataKey = booleanPreferencesKey("lumi_share_cycle_data_v1")
 
     val sessionFlow: Flow<AuthSession?> = context.lunaraDataStore.data.map { prefs ->
         val raw = prefs[sessionKey] ?: return@map null
@@ -119,9 +121,19 @@ class SessionStore(
     }
 
     val appPreferencesFlow: Flow<AppPreferences> = context.lunaraDataStore.data.map { prefs ->
-        val raw = prefs[appPreferencesKey] ?: return@map AppPreferences()
-        val decrypted = cipher.decrypt(raw) ?: return@map AppPreferences()
-        runCatching { json.decodeFromString<AppPreferences>(decrypted) }.getOrDefault(AppPreferences())
+        val lumiPref = prefs[lumiShareCycleDataKey]
+        val raw = prefs[appPreferencesKey]
+        val base = if (raw != null) {
+            val decrypted = cipher.decrypt(raw)
+            if (decrypted != null) {
+                runCatching { json.decodeFromString<AppPreferences>(decrypted) }.getOrDefault(AppPreferences())
+            } else {
+                AppPreferences()
+            }
+        } else {
+            AppPreferences()
+        }
+        if (lumiPref != null) base.copy(lumiShareCycleData = lumiPref) else base
     }
 
     val userProfileFlow: Flow<UserProfile> = context.lunaraDataStore.data.map { prefs ->
@@ -145,6 +157,7 @@ class SessionStore(
         val encrypted = cipher.encrypt(serialized)
         context.lunaraDataStore.edit { prefs ->
             prefs[appPreferencesKey] = encrypted
+            prefs[lumiShareCycleDataKey] = preferences.lumiShareCycleData
         }
     }
 
@@ -222,6 +235,7 @@ class SessionStore(
             prefs.remove(userProfileKey)
             prefs.remove(cachedHoroscopeKey)
             prefs.remove(appLockConfigKey)
+            prefs.remove(lumiShareCycleDataKey)
         }
     }
 }

@@ -164,7 +164,8 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     userProfile = profile,
                     cosmicReading = CosmicEngine.readingFor(profile, today),
                     hasPinConfigured = hasPin,
-                    isAppLocked = prefs.appLockEnabled && hasPin
+                    isAppLocked = prefs.appLockEnabled && hasPin,
+                    lumiShareCycleContext = prefs.lumiShareCycleData
                 )
             }
             refreshHoroscope()
@@ -1386,6 +1387,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     appPreferences = clamped,
                     userProfile = updatedProfile,
                     cosmicReading = reading,
+                    lumiShareCycleContext = clamped.lumiShareCycleData,
                     statusBanner = "Preferences updated"
                 )
             }
@@ -1489,7 +1491,16 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleLumiCycleContext(enabled: Boolean) {
-        _uiState.update { it.copy(lumiShareCycleContext = enabled) }
+        val nextPrefs = _uiState.value.appPreferences.copy(lumiShareCycleData = enabled)
+        _uiState.update {
+            it.copy(
+                appPreferences = nextPrefs,
+                lumiShareCycleContext = enabled
+            )
+        }
+        viewModelScope.launch {
+            sessionStore.saveAppPreferences(nextPrefs)
+        }
     }
 
     fun openLumiWithDelayedPeriodPrompt() {
@@ -1508,7 +1519,8 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private fun dispatchLumiRequest(prompt: String) {
         viewModelScope.launch {
             val state = _uiState.value
-            val cycleContext = if (state.lumiShareCycleContext) {
+            val shareCycleData = state.appPreferences.lumiShareCycleData
+            val cycleContext = if (shareCycleData) {
                 buildLumiCycleContext(state)
             } else {
                 null
@@ -1518,7 +1530,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     accessToken = token,
                     message = prompt,
                     sessionId = state.lumiSessionId,
-                    includeAccountContext = state.lumiShareCycleContext,
+                    includeAccountContext = shareCycleData,
                     cycleContext = cycleContext
                 )
             }

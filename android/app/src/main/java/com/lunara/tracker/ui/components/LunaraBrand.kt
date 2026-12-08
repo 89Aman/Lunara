@@ -141,19 +141,22 @@ fun LunaraWordmark(
 @Composable
 fun LunaraBrandHeader(
     modifier: Modifier = Modifier,
-    tint: Color = LunaraColors.IndigoDeep
+    tint: Color = LunaraColors.IndigoDeep,
+    showMoon: Boolean = true
 ) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        LunaraCrescentMark(
-            size = 26.dp,
-            crescentColor = tint,
-            starColor = LunaraColors.PeriodRose,
-            showGlow = false
-        )
+        if (showMoon) {
+            LunaraCrescentMark(
+                size = 26.dp,
+                crescentColor = tint,
+                starColor = LunaraColors.PeriodRose,
+                showGlow = false
+            )
+        }
         LunaraWordmark(color = tint, large = false)
     }
 }

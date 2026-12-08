@@ -263,7 +263,8 @@ data class AppPreferences(
     val irregularMode: Boolean = false,
     val appLockEnabled: Boolean = false,
     val biometricsEnabled: Boolean = false,
-    val experimentalMode: Boolean = false
+    val experimentalMode: Boolean = false,
+    val lumiShareCycleData: Boolean = true
 )
 
 @Serializable

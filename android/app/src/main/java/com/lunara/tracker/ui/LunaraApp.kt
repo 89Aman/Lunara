@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,7 +51,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -373,6 +377,16 @@ fun LunaraApp(
                 val lumiCycleStage = CycleVisualStage.fromPhase(currentPhase)
 
                 val tabStateHolder = rememberSaveableStateHolder()
+                val pagerState = rememberPagerState(
+                    initialPage = activeTab.ordinal,
+                    pageCount = { LunaraTab.entries.size }
+                )
+                LaunchedEffect(pagerState.currentPage) {
+                    val pageTab = LunaraTab.entries.getOrNull(pagerState.currentPage)
+                    if (pageTab != null && pageTab != activeTab) {
+                        activeTab = pageTab
+                    }
+                }
                 val handleDeletePeriod: (PeriodRecord) -> Unit = { period ->
                     viewModel.deletePeriod(period)
                     coroutineScope.launch {
@@ -391,18 +405,17 @@ fun LunaraApp(
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         LunaraPillBottomBar(
+                            pagerPosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
                             activeTab = activeTab,
                             lumiOpen = showLumiSheet,
-                            cycleStage = lumiCycleStage,
                             onSelectTab = { tab ->
                                 if (activeTab != tab) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     activeTab = tab
+                                    coroutineScope.launch {
+                                        pagerState.animateScrollToPage(tab.ordinal)
+                                    }
                                 }
-                            },
-                            onOpenLumi = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showLumiSheet = true
                             }
                         )
                     }
@@ -412,26 +425,12 @@ fun LunaraApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        AnimatedContent(
-                            targetState = activeTab,
-                            transitionSpec = {
-                                val forward = targetState.ordinal >= initialState.ordinal
-                                val enterOffset: (Int) -> Int = { if (forward) tabShiftPx else -tabShiftPx }
-                                val exitOffset: (Int) -> Int = { if (forward) -tabShiftPx else tabShiftPx }
-                                (slideInHorizontally(
-                                    animationSpec = LunaraMotion.offsetTween(LunaraMotion.StandardMs),
-                                    initialOffsetX = enterOffset
-                                ) + fadeIn(animationSpec = LunaraMotion.standardTween(LunaraMotion.StandardMs)))
-                                    .togetherWith(
-                                        slideOutHorizontally(
-                                            animationSpec = LunaraMotion.offsetTween(LunaraMotion.QuickMs),
-                                            targetOffsetX = exitOffset
-                                        ) + fadeOut(animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs))
-                                    )
-                                    .using(SizeTransform(clip = false))
-                            },
-                            label = "lunara_tab_transition"
-                        ) { tab ->
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier.fillMaxSize()
+                        ) { page ->
+                            val tab = LunaraTab.entries[page]
                             tabStateHolder.SaveableStateProvider(tab) {
                             when (tab) {
                                 LunaraTab.TODAY -> TodayScreen(
@@ -500,6 +499,19 @@ fun LunaraApp(
                             }
                             }
                         }
+
+                        // Floating Lumi companion button over the app (tap or swipe up)
+                        FloatingLumiButton(
+                            cycleStage = lumiCycleStage,
+                            lumiOpen = showLumiSheet,
+                            onOpenLumi = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showLumiSheet = true
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 18.dp, bottom = 12.dp)
+                        )
                     }
                 }
 
@@ -700,13 +712,14 @@ fun LunaraApp(
                         onDismissRequest = { showLumiSheet = false },
                         sheetState = lumiSheetState,
                         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                        containerColor = LunaraColors.MoonCream
+                        containerColor = Color(0xFF10122E),
+                        contentColor = Color(0xFFF2EFE9)
                     ) {
                         LumiScreen(
                             messages = uiState.lumiMessages,
                             isLoading = uiState.lumiLoading,
                             errorMessage = uiState.lumiError,
-                            shareCycleContext = uiState.lumiShareCycleContext,
+                            shareCycleContext = uiState.appPreferences.lumiShareCycleData,
                             delayedPeriodDays = uiState.lumiDelayedPeriodDays,
                             cycleStage = lumiCycleStage,
                             onSendMessage = viewModel::sendLumiMessage,
@@ -760,18 +773,86 @@ fun LunaraApp(
 
 @Composable
 private fun LunaraPillBottomBar(
+    pagerPosition: Float,
     activeTab: LunaraTab,
     lumiOpen: Boolean,
-    cycleStage: CycleVisualStage,
-    onSelectTab: (LunaraTab) -> Unit,
-    onOpenLumi: () -> Unit
+    onSelectTab: (LunaraTab) -> Unit
 ) {
     val layout = rememberLunaraLayout()
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = layout.horizontalPadding, vertical = 8.dp)
+            .padding(horizontal = layout.horizontalPadding, vertical = 8.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = layout.maxBottomBarWidth),
+            shape = RoundedCornerShape(26.dp),
+            color = LunaraColors.SurfaceWhite,
+            border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
+            shadowElevation = 4.dp,
+            tonalElevation = 0.dp
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            ) {
+                val tabs = LunaraTab.entries
+                val slotWidth = maxWidth / tabs.size
+                val clampedPos = pagerPosition.coerceIn(0f, (tabs.size - 1).toFloat())
+
+                // Sliding pill indicator synced with HorizontalPager
+                Box(
+                    modifier = Modifier
+                        .offset(x = slotWidth * clampedPos)
+                        .width(slotWidth)
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (!lumiOpen) LunaraColors.IndigoTint else Color.Transparent)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { tab ->
+                        ThinNavTabItem(
+                            tab = tab,
+                            selected = activeTab == tab && !lumiOpen,
+                            onClick = { onSelectTab(tab) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingLumiButton(
+    cycleStage: CycleVisualStage,
+    lumiOpen: Boolean,
+    onOpenLumi: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onOpenLumi,
+        shape = CircleShape,
+        color = LunaraColors.IndigoDeep,
+        border = BorderStroke(
+            width = if (lumiOpen) 2.dp else 1.5.dp,
+            color = LunaraColors.LunarGold
+        ),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .size(54.dp)
             .pointerInput(Unit) {
                 var draggedUp = false
                 detectVerticalDragGestures(
@@ -783,87 +864,14 @@ private fun LunaraPillBottomBar(
                         }
                     }
                 )
-            },
-        contentAlignment = Alignment.BottomCenter
+            }
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = layout.maxBottomBarWidth),
-            shape = RoundedCornerShape(26.dp),
-            color = LunaraColors.SurfaceWhite,
-            border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
-            shadowElevation = 6.dp,
-            tonalElevation = 0.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (layout.isCompact) 2.dp else 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val leftTabs = listOf(LunaraTab.TODAY, LunaraTab.CALENDAR)
-                val rightTabs = listOf(LunaraTab.SHARING, LunaraTab.COSMOS)
-
-                leftTabs.forEach { tab ->
-                    ThinNavTabItem(
-                        tab = tab,
-                        selected = activeTab == tab && !lumiOpen,
-                        onClick = { onSelectTab(tab) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // Spacer under the raised center Lumi medallion
-                Spacer(modifier = Modifier.size(width = if (layout.isCompact) 50.dp else 56.dp, height = 40.dp))
-
-                rightTabs.forEach { tab ->
-                    ThinNavTabItem(
-                        tab = tab,
-                        selected = activeTab == tab && !lumiOpen,
-                        onClick = { onSelectTab(tab) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Raised center Lumi companion medallion — tap or swipe up to slide open Lumi chat.
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .offset(y = (-14).dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onOpenLumi
-                )
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = LunaraColors.IndigoDeep,
-                border = BorderStroke(
-                    width = if (lumiOpen) 2.5.dp else 1.5.dp,
-                    color = LunaraColors.LunarGold
-                ),
-                shadowElevation = 10.dp,
-                modifier = Modifier.size(54.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    LunaraMascot(
-                        cycleStage = cycleStage,
-                        size = 44.dp,
-                        showBadge = false,
-                        animated = false
-                    )
-                }
-            }
-            Text(
-                text = "Lumi",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (lumiOpen) LunaraColors.IndigoDeep else LunaraColors.InkSecondary
+        Box(contentAlignment = Alignment.Center) {
+            LunaraMascot(
+                cycleStage = cycleStage,
+                size = 42.dp,
+                showBadge = false,
+                animated = false
             )
         }
     }
@@ -876,11 +884,6 @@ private fun ThinNavTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillColor by animateColorAsState(
-        targetValue = if (selected) LunaraColors.IndigoTint else Color.Transparent,
-        animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
-        label = "tab_pill_bg"
-    )
     val contentColor by animateColorAsState(
         targetValue = if (selected) LunaraColors.IndigoDeep else LunaraColors.InkMuted,
         animationSpec = LunaraMotion.standardTween(LunaraMotion.QuickMs),
@@ -888,8 +891,7 @@ private fun ThinNavTabItem(
     )
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(pillColor)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -898,7 +900,7 @@ private fun ThinNavTabItem(
             )
             .padding(horizontal = 2.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = tab.icon,
