@@ -6,10 +6,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.absoluteValue
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.graphics.graphicsLayer
@@ -409,17 +413,56 @@ fun LunaraApp(
                         activeTab = pageTab
                     }
                 }
-                val handleDeletePeriod: (PeriodRecord) -> Unit = { period ->
-                    viewModel.deletePeriod(period)
-                    coroutineScope.launch {
-                        val res = snackbarHostState.showSnackbar(
-                            message = "Period removed",
-                            actionLabel = "Undo",
-                            duration = SnackbarDuration.Short
-                        )
-                        if (res == SnackbarResult.ActionPerformed) {
-                            viewModel.restorePeriod(period)
+                val handleDeletePeriod: (PeriodRecord) -> Unit = remember(viewModel, snackbarHostState, coroutineScope) {
+                    { period ->
+                        viewModel.deletePeriod(period)
+                        coroutineScope.launch {
+                            val res = snackbarHostState.showSnackbar(
+                                message = "Period removed",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (res == SnackbarResult.ActionPerformed) {
+                                viewModel.restorePeriod(period)
+                            }
                         }
+                    }
+                }
+                val onPullToRefresh = remember(viewModel) {
+                    { viewModel.refreshOwnerData(isPullToRefresh = true) }
+                }
+                val onOpenSettings = remember { { showSettings = true } }
+                val onOpenInsights = remember { { showInsights = true } }
+                val onOpenDailyCheckIn: (LocalDate) -> Unit = remember { { date -> checkInDateIso = date.toString() } }
+                val onCreatePeriodOnDate: (LocalDate) -> Unit = remember { { date -> creatingPeriodDateIso = date.toString() } }
+                val onEditPeriod: (PeriodRecord) -> Unit = remember { { editingPeriod = it } }
+                val onOpenExternalUrl: (String, String) -> Unit = remember {
+                    { title, url ->
+                        browserTitle = title
+                        browserUrl = url
+                    }
+                }
+                val onInviteCopied = remember(viewModel) { { viewModel.clearDisplayedInviteToken() } }
+                val onRefreshPartnerView = remember(viewModel) { { viewModel.refreshPartnerView() } }
+                val onTalkWithLumi = remember(viewModel) {
+                    {
+                        showLumiSheet = true
+                        viewModel.openLumiWithDelayedPeriodPrompt()
+                    }
+                }
+                val onOpenCalendar = remember(pagerState, coroutineScope) {
+                    {
+                        activeTab = LunaraTab.CALENDAR
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(
+                                page = LunaraTab.CALENDAR.ordinal,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        Unit
                     }
                 }
                 Scaffold(
@@ -435,15 +478,21 @@ fun LunaraApp(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     activeTab = tab
                                     coroutineScope.launch {
-                                        pagerState.scrollToPage(tab.ordinal)
+                                        pagerState.animateScrollToPage(
+                                            page = tab.ordinal,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
                                     }
                                 }
                             }
                         )
                     }
                 ) { innerPadding ->
-                    val onPullToRefresh = remember(viewModel) {
-                        { viewModel.refreshOwnerData(isPullToRefresh = true) }
+                    val onAddPeriodToday = remember(uiState.today) {
+                        { creatingPeriodDateIso = uiState.today.toString() }
                     }
                     Box(
                         modifier = Modifier
@@ -452,43 +501,51 @@ fun LunaraApp(
                     ) {
                         HorizontalPager(
                             state = pagerState,
-                            beyondViewportPageCount = 0,
+                            beyondViewportPageCount = 3,
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             val tab = LunaraTab.entries[page]
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val pageOffset = (
+                                            (pagerState.currentPage - page) +
+                                                pagerState.currentPageOffsetFraction
+                                            ).absoluteValue.coerceIn(0f, 1f)
+                                        alpha = 1f - (pageOffset * 0.14f)
+                                        val scale = 1f - (pageOffset * 0.02f)
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
+                            ) {
                             tabStateHolder.SaveableStateProvider(tab) {
                             when (tab) {
                                 LunaraTab.TODAY -> TodayScreen(
                                     uiState = uiState,
                                     onLogStartToday = viewModel::logPeriodStartToday,
                                     onEndActivePeriodToday = viewModel::endActivePeriodToday,
-                                    onAddPeriod = { creatingPeriodDateIso = uiState.today.toString() },
-                                    onEditPeriod = { editingPeriod = it },
+                                    onAddPeriod = onAddPeriodToday,
+                                    onEditPeriod = onEditPeriod,
                                     onDeletePeriod = handleDeletePeriod,
                                     onRefresh = onPullToRefresh,
-                                    onOpenSettings = { showSettings = true },
-                                    onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
+                                    onOpenSettings = onOpenSettings,
+                                    onOpenDailyCheckIn = onOpenDailyCheckIn,
                                     onQuickLogToday = viewModel::quickLogToday,
-                                    onOpenInsights = { showInsights = true },
-                                    onOpenCalendar = {
-                                        activeTab = LunaraTab.CALENDAR
-                                        coroutineScope.launch { pagerState.scrollToPage(LunaraTab.CALENDAR.ordinal) }
-                                    },
-                                    onTalkWithLumi = {
-                                        showLumiSheet = true
-                                        viewModel.openLumiWithDelayedPeriodPrompt()
-                                    },
+                                    onOpenInsights = onOpenInsights,
+                                    onOpenCalendar = onOpenCalendar,
+                                    onTalkWithLumi = onTalkWithLumi,
                                     listState = todayListState,
                                     isLoadingSkeleton = uiState.initialSyncSkeleton
                                 )
 
                                 LunaraTab.CALENDAR -> CalendarScreen(
                                     uiState = uiState,
-                                    onCreatePeriodOnDate = { date -> creatingPeriodDateIso = date.toString() },
-                                    onEditPeriod = { editingPeriod = it },
+                                    onCreatePeriodOnDate = onCreatePeriodOnDate,
+                                    onEditPeriod = onEditPeriod,
                                     onDeletePeriod = handleDeletePeriod,
-                                    onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
-                                    onOpenInsights = { showInsights = true },
+                                    onOpenDailyCheckIn = onOpenDailyCheckIn,
+                                    onOpenInsights = onOpenInsights,
                                     onRefresh = onPullToRefresh,
                                     appPreferences = uiState.appPreferences,
                                     listState = calendarListState,
@@ -502,17 +559,12 @@ fun LunaraApp(
                                     onRevokeShare = viewModel::revokeShare,
                                     onToggleCareCategoryHidden = viewModel::toggleCareCategoryHidden,
                                     onRedeemInvite = viewModel::redeemInviteToken,
-                                    onRefreshPartnerView = { viewModel.refreshPartnerView() },
+                                    onRefreshPartnerView = onRefreshPartnerView,
                                     onRefresh = onPullToRefresh,
                                     onLeavePartnerShare = viewModel::leavePartnerShare,
-                                    onInviteCopied = {
-                                        viewModel.clearDisplayedInviteToken()
-                                    },
+                                    onInviteCopied = onInviteCopied,
                                     onDismissError = viewModel::dismissBanner,
-                                    onOpenExternalUrl = { title, url ->
-                                        browserTitle = title
-                                        browserUrl = url
-                                    }
+                                    onOpenExternalUrl = onOpenExternalUrl
                                 )
 
                                 LunaraTab.COSMOS -> CosmosScreen(
@@ -524,11 +576,9 @@ fun LunaraApp(
                                     onRefresh = onPullToRefresh,
                                     wellnessFeed = uiState.wellnessFeed,
                                     currentPhase = currentPhase,
-                                    onOpenArticle = { title, url ->
-                                        browserTitle = title
-                                        browserUrl = url
-                                    }
+                                    onOpenArticle = onOpenExternalUrl
                                 )
+                            }
                             }
                             }
                         }
