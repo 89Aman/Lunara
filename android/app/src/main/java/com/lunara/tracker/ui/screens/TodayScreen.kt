@@ -130,23 +130,32 @@ fun TodayScreen(
             val openPeriod = uiState.openPeriod
             val recentPeriods = uiState.activePeriods.take(3)
             val todayLog = uiState.activeDailyLogsByDate[uiState.today.toString()]
+            val usualLength = uiState.onboarding.usualCycleLength
+                ?: uiState.appPreferences.preferredCycleLength
             val currentPhase = remember(
                 uiState.today,
                 uiState.periods,
                 uiState.forecast,
-                uiState.onboarding.usualCycleLength,
-                uiState.appPreferences.preferredCycleLength,
+                usualLength,
                 uiState.appPreferences.periodDurationDays
             ) {
                 CycleForecastEngine.phaseForDate(
                     date = uiState.today,
                     periods = uiState.periods,
                     forecast = uiState.forecast,
-                    usualCycleLength = uiState.onboarding.usualCycleLength
-                        ?: uiState.appPreferences.preferredCycleLength,
+                    usualCycleLength = usualLength,
                     periodDurationDays = uiState.appPreferences.periodDurationDays
                 )
             }
+            val cycleDay = remember(uiState.today, uiState.activePeriods) {
+                val latestStart = uiState.activePeriods
+                    .mapNotNull { runCatching { LocalDate.parse(it.startsOn) }.getOrNull() }
+                    .filter { !it.isAfter(uiState.today) }
+                    .maxOrNull()
+                latestStart?.let { ChronoUnit.DAYS.between(it, uiState.today).toInt() + 1 }
+                    ?.takeIf { it in 1..120 }
+            }
+            val effectiveCycleLength = uiState.forecast.medianIntervalDays ?: usualLength
             val cycleStage = remember(currentPhase) { CycleVisualStage.fromPhase(currentPhase) }
             val delayedDays = remember(
                 uiState.effectiveIrregularMode,
@@ -260,7 +269,9 @@ fun TodayScreen(
                             forecast = uiState.forecast,
                             today = uiState.today,
                             openPeriod = openPeriod,
-                            irregularMode = uiState.effectiveIrregularMode
+                            irregularMode = uiState.effectiveIrregularMode,
+                            cycleDay = cycleDay,
+                            cycleLength = effectiveCycleLength
                         )
                     }
 
@@ -845,7 +856,9 @@ private fun ForecastHeroCard(
     forecast: OwnerForecast,
     today: LocalDate,
     openPeriod: PeriodRecord?,
-    irregularMode: Boolean = false
+    irregularMode: Boolean = false,
+    cycleDay: Int? = null,
+    cycleLength: Int = 28
 ) {
     Card(
         modifier = Modifier
@@ -881,6 +894,32 @@ private fun ForecastHeroCard(
                         color = LunaraColors.LunarGold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                }
+            }
+
+            if (cycleDay != null && cycleLength > 0) {
+                val progress = (cycleDay.toFloat() / cycleLength.toFloat()).coerceIn(0.04f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = "Day $cycleDay of $cycleLength",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LunaraColors.LunarGold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LunaraColors.StarGlow.copy(alpha = 0.22f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (openPeriod != null) LunaraColors.PeriodRose else LunaraColors.LunarGold)
+                        )
+                    }
                 }
             }
 

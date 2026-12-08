@@ -2,8 +2,11 @@ package com.lunara.tracker.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.ui.platform.LocalContext
 import com.lunara.tracker.domain.CyclePhase
 import com.lunara.tracker.domain.WellnessEngine
@@ -78,6 +81,7 @@ fun CosmosScreen(
 ) {
     val context = LocalContext.current
     var quizOpen by rememberSaveable { mutableStateOf(false) }
+    var profileExpanded by rememberSaveable { mutableStateOf(false) }
     var name by remember(userProfile) { mutableStateOf(userProfile.name) }
     var birthdayIso by remember(userProfile) { mutableStateOf(userProfile.birthdayIso) }
     var birthLocation by remember(userProfile) { mutableStateOf(userProfile.birthLocation) }
@@ -212,20 +216,45 @@ fun CosmosScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { profileExpanded = !profileExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PersonOutline,
+                                contentDescription = null,
+                                tint = LunaraColors.IndigoDeep
+                            )
+                            Column {
+                                Text(
+                                    text = "Edit profile",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = LunaraColors.InkPrimary
+                                )
+                                if (!profileExpanded && userProfile.name.isNotBlank()) {
+                                    Text(
+                                        text = "${userProfile.name} • $language",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LunaraColors.InkSecondary
+                                    )
+                                }
+                            }
+                        }
                         Icon(
-                            imageVector = Icons.Outlined.PersonOutline,
-                            contentDescription = null,
-                            tint = LunaraColors.IndigoDeep
-                        )
-                        Text(
-                            text = "Cosmic Profile",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = LunaraColors.InkPrimary
+                            imageVector = if (profileExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (profileExpanded) "Collapse profile" else "Expand profile",
+                            tint = LunaraColors.InkSecondary
                         )
                     }
+
+                    AnimatedVisibility(visible = profileExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
                     val fieldColors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = LunaraColors.IndigoNight,
@@ -343,6 +372,8 @@ fun CosmosScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = LunaraColors.IndigoNight)
                     ) {
                         Text(if (savedNotice && !hasChanges) "Profile Saved" else "Save Cosmic Profile")
+                    }
+                        }
                     }
                 }
             }

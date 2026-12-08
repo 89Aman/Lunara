@@ -756,6 +756,19 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    fun restorePeriod(period: PeriodRecord) {
+        val currentRevision = _uiState.value.periods.firstOrNull { it.id == period.id }?.revision
+            ?: (period.revision + 1)
+        upsertPeriod(
+            id = period.id,
+            startsOn = period.startsOn,
+            endsOn = period.endsOn,
+            expectedRevision = currentRevision,
+            deleted = false,
+            successMessage = "Period restored"
+        )
+    }
+
     fun upsertDailyLog(
         logDate: String,
         flow: Int,

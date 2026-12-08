@@ -420,6 +420,42 @@ fun CalendarScreen(
                             fillColor = LunaraColors.IndigoDeep
                         )
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (periodForDate != null) {
+                                    onEditPeriod(periodForDate)
+                                } else {
+                                    onCreatePeriodOnDate(selectedDate)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                text = if (periodForDate != null) "Edit period" else "Log period",
+                                color = LunaraColors.PeriodRose,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenDailyCheckIn(selectedDate) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                text = if (selectedDayLog != null) "Edit check-in" else "Check-in",
+                                color = LunaraColors.IndigoNight,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }

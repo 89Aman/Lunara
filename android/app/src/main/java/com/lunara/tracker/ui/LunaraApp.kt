@@ -71,8 +71,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -371,6 +373,19 @@ fun LunaraApp(
                 val lumiCycleStage = CycleVisualStage.fromPhase(currentPhase)
 
                 val tabStateHolder = rememberSaveableStateHolder()
+                val handleDeletePeriod: (PeriodRecord) -> Unit = { period ->
+                    viewModel.deletePeriod(period)
+                    coroutineScope.launch {
+                        val res = snackbarHostState.showSnackbar(
+                            message = "Period removed",
+                            actionLabel = "Undo",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (res == SnackbarResult.ActionPerformed) {
+                            viewModel.restorePeriod(period)
+                        }
+                    }
+                }
                 Scaffold(
                     containerColor = LunaraColors.MoonCream,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -425,7 +440,7 @@ fun LunaraApp(
                                     onEndActivePeriodToday = viewModel::endActivePeriodToday,
                                     onAddPeriod = { creatingPeriodDateIso = uiState.today.toString() },
                                     onEditPeriod = { editingPeriod = it },
-                                    onDeletePeriod = viewModel::deletePeriod,
+                                    onDeletePeriod = handleDeletePeriod,
                                     onRefresh = viewModel::refreshOwnerData,
                                     onOpenSettings = { showSettings = true },
                                     onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
@@ -444,7 +459,7 @@ fun LunaraApp(
                                     uiState = uiState,
                                     onCreatePeriodOnDate = { date -> creatingPeriodDateIso = date.toString() },
                                     onEditPeriod = { editingPeriod = it },
-                                    onDeletePeriod = viewModel::deletePeriod,
+                                    onDeletePeriod = handleDeletePeriod,
                                     onOpenDailyCheckIn = { date -> checkInDateIso = date.toString() },
                                     onOpenInsights = { showInsights = true },
                                     appPreferences = uiState.appPreferences,

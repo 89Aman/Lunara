@@ -326,6 +326,42 @@ fun LumiScreen(
                     item(key = "typing_indicator") {
                         LumiTypingBubble()
                     }
+                } else if (messages.lastOrNull()?.role == "assistant") {
+                    item(key = "follow_up_chips") {
+                        val followUps = if (delayedPeriodDays != null && delayedPeriodDays > 0) {
+                            listOf(
+                                "Gentle next steps" to "What gentle next steps can I take today?",
+                                "When to see a doctor" to "When should I check in with a doctor?"
+                            )
+                        } else {
+                            listOf(
+                                "Relief tips" to "What gentle relief tips can help right now?",
+                                "Explain my phase" to "Can you explain what is typical in my current cycle phase?"
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            followUps.forEach { (label, prompt) ->
+                                Surface(
+                                    onClick = { onSendMessage(prompt) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = LunaraColors.SurfaceWhite,
+                                    border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LunaraColors.IndigoNight,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
