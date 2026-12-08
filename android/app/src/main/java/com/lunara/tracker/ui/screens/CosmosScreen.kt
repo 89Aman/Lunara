@@ -137,14 +137,10 @@ fun CosmosScreen(
             }
 
         item {
-            PersonalTypeCard(cosmicReading = cosmicReading)
-        }
-
-        item {
             if (horoscopeLoading) {
                 HoroscopeSkeletonCard()
             } else {
-                DailyHoroscopeCard(cosmicReading = cosmicReading)
+                UnifiedCosmosHeroCard(cosmicReading = cosmicReading)
             }
         }
 
@@ -438,11 +434,6 @@ private fun PersonalTypeCard(cosmicReading: CosmicReading) {
                 }
 
                 Text(
-                    text = "PERSONAL TYPE",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LunaraColors.StarGlow.copy(alpha = 0.8f)
-                )
-                Text(
                     text = cosmicReading.personalType.title,
                     style = MaterialTheme.typography.headlineLarge,
                     color = LunaraColors.LunarGold
@@ -457,67 +448,67 @@ private fun PersonalTypeCard(cosmicReading: CosmicReading) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DailyHoroscopeCard(cosmicReading: CosmicReading) {
+private fun UnifiedCosmosHeroCard(cosmicReading: CosmicReading) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = LunaraColors.SurfaceWhite),
-        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = LunaraColors.IndigoDeep)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            LunaraColors.IndigoDeep,
+                            LunaraColors.IndigoNight,
+                            LunaraColors.IndigoMid
+                        )
+                    )
+                )
+                .padding(20.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.NightsStay,
-                    contentDescription = null,
-                    tint = LunaraColors.IndigoNight
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = cosmicReading.zodiacLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LunaraColors.LunarGold
+                    )
+                    cosmicReading.zodiac?.let { sign ->
+                        Text(
+                            text = "${sign.element} • ${cosmicReading.luckyColor}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LunaraColors.StarGlow
+                        )
+                    }
+                }
+                Text(
+                    text = cosmicReading.personalType.title,
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = LunaraColors.LunarGold
                 )
                 Text(
-                    text = "Daily Horoscope",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = LunaraColors.InkPrimary
+                    text = cosmicReading.personalType.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.88f)
                 )
-            }
-
-            Text(
-                text = cosmicReading.dailyHoroscope,
-                style = MaterialTheme.typography.bodyLarge,
-                color = LunaraColors.InkPrimary
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    color = LunaraColors.IndigoTint,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = "Focus: ${cosmicReading.energyFocus}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LunaraColors.IndigoDeep,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-                Surface(
-                    color = LunaraColors.LunarGold.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = "Color: ${cosmicReading.luckyColor}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LunaraColors.IndigoDeep,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
+                androidx.compose.material3.HorizontalDivider(color = LunaraColors.StarGlow.copy(alpha = 0.18f))
+                Text(
+                    text = cosmicReading.dailyHoroscope,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White
+                )
+                Text(
+                    text = "Focus: ${cosmicReading.energyFocus}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LunaraColors.LunarGold.copy(alpha = 0.9f)
+                )
             }
         }
     }

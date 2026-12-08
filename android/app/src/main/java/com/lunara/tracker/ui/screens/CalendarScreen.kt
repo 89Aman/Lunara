@@ -192,7 +192,12 @@ fun CalendarScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = layout.maxContentWidth),
-                contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalGap),
+                contentPadding = PaddingValues(
+                    start = horizontalPad,
+                    end = horizontalPad,
+                    top = verticalGap,
+                    bottom = 84.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(verticalGap)
             ) {
         item {
