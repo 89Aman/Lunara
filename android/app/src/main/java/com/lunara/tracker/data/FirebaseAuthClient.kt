@@ -1,9 +1,11 @@
 package com.lunara.tracker.data
 
+import android.app.Activity
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.lunara.tracker.model.AuthSession
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.time.Instant
@@ -39,6 +41,20 @@ class FirebaseAuthClient(
         return runCatching {
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             val result = auth.signInWithCredential(credential).awaitResult()
+            val user = result.user
+                ?: return AuthResult.Failure("Could not verify Google account with Firebase.")
+            toSessionResult(user, forceRefresh = true)
+        }.getOrElse { error ->
+            AuthResult.Failure(error.message ?: "Google sign-in failed. Please try again.")
+        }
+    }
+
+    suspend fun signInWithGoogleWebFallback(activity: Activity): AuthResult<AuthSession> {
+        return runCatching {
+            val provider = OAuthProvider.newBuilder("google.com")
+                .addCustomParameter("prompt", "select_account")
+                .build()
+            val result = auth.startActivityForSignInWithProvider(activity, provider).awaitResult()
             val user = result.user
                 ?: return AuthResult.Failure("Could not verify Google account with Firebase.")
             toSessionResult(user, forceRefresh = true)

@@ -1,5 +1,6 @@
 package com.lunara.tracker.viewmodel
 
+import android.app.Activity
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.Immutable
@@ -327,29 +328,40 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun signInWithGoogleIdToken(idToken: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(authLoading = true, authError = null) }
-            when (val res = authClient.signInWithGoogleIdToken(idToken)) {
-                is AuthResult.Success -> {
-                    sessionStore.saveSession(res.value)
-                    _uiState.update {
-                        it.copy(
-                            authLoading = false,
-                            authStep = AuthStep.AUTHENTICATED,
-                            session = res.value,
-                            authError = null,
-                            requiresReauthForDeletion = false
-                        )
-                    }
-                    refreshOwnerData()
-                    _uiState.value.pendingInviteToken?.let { redeemInviteToken(it) }
+            handleAuthResult(authClient.signInWithGoogleIdToken(idToken))
+        }
+    }
+
+    fun signInWithGoogleFallback(activity: Activity) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            handleAuthResult(authClient.signInWithGoogleWebFallback(activity))
+        }
+    }
+
+    private suspend fun handleAuthResult(res: AuthResult<AuthSession>) {
+        when (res) {
+            is AuthResult.Success -> {
+                sessionStore.saveSession(res.value)
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authStep = AuthStep.AUTHENTICATED,
+                        session = res.value,
+                        authError = null,
+                        requiresReauthForDeletion = false
+                    )
                 }
-                is AuthResult.Failure -> {
-                    _uiState.update {
-                        it.copy(
-                            authLoading = false,
-                            authStep = AuthStep.ENTER_EMAIL,
-                            authError = res.message
-                        )
-                    }
+                refreshOwnerData()
+                _uiState.value.pendingInviteToken?.let { redeemInviteToken(it) }
+            }
+            is AuthResult.Failure -> {
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authStep = AuthStep.ENTER_EMAIL,
+                        authError = res.message
+                    )
                 }
             }
         }

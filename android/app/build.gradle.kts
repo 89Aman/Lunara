@@ -32,8 +32,8 @@ val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara-jyojckuuea-ew.a.ru
 val sentryDsn = configValue("LUNARA_SENTRY_DSN", "")
 val updateRepo = configValue("LUNARA_UPDATE_REPO", "89Aman/Lunara")
 
-val ciVersionCode = configValue("LUNARA_VERSION_CODE", "9").toIntOrNull() ?: 9
-val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.1.1")
+val ciVersionCode = configValue("LUNARA_VERSION_CODE", "10").toIntOrNull() ?: 10
+val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.1.2")
 
 val releaseKeystorePath = configValue("LUNARA_KEYSTORE_PATH", "")
 val releaseKeystorePassword = configValue("LUNARA_KEYSTORE_PASSWORD", "")

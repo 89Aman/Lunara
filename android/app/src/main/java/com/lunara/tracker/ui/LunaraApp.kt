@@ -1,12 +1,16 @@
 package com.lunara.tracker.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.R
@@ -324,6 +328,11 @@ fun LunaraApp(
                     hasPendingInvite = uiState.pendingInviteToken != null,
                     onGoogleSignIn = {
                         coroutineScope.launch {
+                            val activity = context.findActivity()
+                            if (activity == null) {
+                                viewModel.reportAuthUiError("Unable to start Google sign-in from this screen.")
+                                return@launch
+                            }
                             val webClientId = BuildConfig.FIREBASE_WEB_CLIENT_ID.ifBlank {
                                 context.getString(R.string.default_web_client_id)
                             }
@@ -331,16 +340,14 @@ fun LunaraApp(
                                 viewModel.reportAuthUiError("Sign-in is not configured in this build. Please update the app.")
                                 return@launch
                             }
-                            val googleIdOption = GetGoogleIdOption.Builder()
-                                .setFilterByAuthorizedAccounts(false)
-                                .setServerClientId(webClientId)
+                            val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
                                 .build()
                             val request = GetCredentialRequest.Builder()
-                                .addCredentialOption(googleIdOption)
+                                .addCredentialOption(signInWithGoogleOption)
                                 .build()
-                            val credentialManager = CredentialManager.create(context)
+                            val credentialManager = CredentialManager.create(activity)
                             runCatching {
-                                credentialManager.getCredential(context, request)
+                                credentialManager.getCredential(activity, request)
                             }.onSuccess { result ->
                                 val credential = result.credential
                                 if (credential is CustomCredential &&
@@ -349,11 +356,13 @@ fun LunaraApp(
                                     val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
                                     viewModel.signInWithGoogleIdToken(googleCred.idToken)
                                 } else {
-                                    viewModel.reportAuthUiError("Unsupported Google sign-in credential.")
+                                    viewModel.signInWithGoogleFallback(activity)
                                 }
                             }.onFailure { error ->
-                                if (error !is GetCredentialCancellationException) {
-                                    viewModel.reportAuthUiError(
+                                when (error) {
+                                    is GetCredentialCancellationException -> Unit
+                                    is GetCredentialException -> viewModel.signInWithGoogleFallback(activity)
+                                    else -> viewModel.reportAuthUiError(
                                         error.message ?: "Google sign-in failed. Please try again."
                                     )
                                 }
@@ -1262,4 +1271,10 @@ private fun LunaraSplashOverlay() {
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
