@@ -27,13 +27,19 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
-  DATABASE_URL: z.string().min(1),
+  BACKEND_PROVIDER: z.enum(['firebase', 'supabase']).default('firebase'),
+  FIREBASE_PROJECT_ID: z.string().trim().min(1).optional(),
+  FIREBASE_STORAGE_BUCKET: z.string().trim().min(1).optional(),
+  FIRESTORE_COLLECTION_PREFIX: z.string().trim().min(1).default('lunara_'),
+  FIREBASE_STORAGE_PREFIX: z.string().trim().min(1).default('lunara'),
+
+  DATABASE_URL: z.string().min(1).optional(),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
   DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10_000),
   DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).default(3_000),
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).default(10_000),
 
-  SUPABASE_URL: z.string().url(),
+  SUPABASE_URL: z.string().url().optional(),
   SUPABASE_JWT_ISSUER: z.string().url().optional(),
   SUPABASE_JWKS_URL: z.string().url().optional(),
   SUPABASE_JWT_AUDIENCE: z.string().min(1).default('authenticated'),
@@ -53,9 +59,13 @@ const envSchema = z.object({
   RATE_LIMIT_CHAT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
 
   // Optional AI provider configuration (no hardcoded secrets)
-  AI_PROVIDER_ORDER: z.string().default('gemini,openrouter,groq,ollama'),
+  AI_PROVIDER_ORDER: z.string().default('vertex,gemini,openrouter,groq,ollama'),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(12_000),
   AI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
+  AI_VERTEX_ENABLED: envBooleanSchema.default(true),
+  AI_VERTEX_PROJECT_ID: z.string().trim().min(1).optional(),
+  AI_VERTEX_LOCATION: z.string().trim().min(1).default('europe-west1'),
+  AI_VERTEX_MODEL: z.string().trim().min(1).default('gemini-2.5-flash-lite'),
   AI_GEMINI_ENABLED: envBooleanSchema.default(true),
   AI_GEMINI_API_KEY: z.string().trim().min(1).optional(),
   AI_GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.5-flash-lite'),
@@ -80,6 +90,23 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
   PRIVILEGED_WORKER_URL: z.string().url().optional(),
   PRIVILEGED_WORKER_TOKEN: z.string().min(1).optional()
+}).superRefine((val, ctx) => {
+  if (val.BACKEND_PROVIDER === 'supabase') {
+    if (!val.DATABASE_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['DATABASE_URL'],
+        message: 'DATABASE_URL is required when BACKEND_PROVIDER=supabase'
+      });
+    }
+    if (!val.SUPABASE_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['SUPABASE_URL'],
+        message: 'SUPABASE_URL is required when BACKEND_PROVIDER=supabase'
+      });
+    }
+  }
 });
 
 export interface AppConfig {
@@ -87,12 +114,17 @@ export interface AppConfig {
   host: string;
   port: number;
   logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
-  databaseUrl: string;
+  backendProvider: 'firebase' | 'supabase';
+  firebaseProjectId: string | undefined;
+  firebaseStorageBucket: string | undefined;
+  firestoreCollectionPrefix: string;
+  firebaseStoragePrefix: string;
+  databaseUrl: string | undefined;
   dbPoolMax: number;
   dbIdleTimeoutMs: number;
   dbConnectionTimeoutMs: number;
   dbStatementTimeoutMs: number;
-  supabaseUrl: string;
+  supabaseUrl: string | undefined;
   supabaseJwtIssuer: string;
   supabaseJwksUrl: string;
   supabaseJwtAudience: string;
@@ -111,6 +143,10 @@ export interface AppConfig {
   aiProviderOrder: ProviderName[];
   aiRequestTimeoutMs: number;
   aiMaxRetries: number;
+  aiVertexEnabled: boolean;
+  aiVertexProjectId: string | undefined;
+  aiVertexLocation: string;
+  aiVertexModel: string;
   aiGeminiEnabled: boolean;
   aiGeminiApiKey: string | undefined;
   aiGeminiModel: string;
@@ -135,7 +171,7 @@ export interface AppConfig {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = envSchema.parse(env);
-  const baseUrl = parsed.SUPABASE_URL.replace(/\/+$/, '');
+  const baseUrl = parsed.SUPABASE_URL ? parsed.SUPABASE_URL.replace(/\/+$/, '') : undefined;
   const fingerprints = (parsed.ANDROID_APP_SHA256_CERT_FINGERPRINTS ?? '')
     .split(',')
     .map((item) => item.trim())
@@ -150,14 +186,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     host: parsed.HOST,
     port: parsed.PORT,
     logLevel: parsed.LOG_LEVEL,
+    backendProvider: parsed.BACKEND_PROVIDER,
+    firebaseProjectId: parsed.FIREBASE_PROJECT_ID,
+    firebaseStorageBucket: parsed.FIREBASE_STORAGE_BUCKET,
+    firestoreCollectionPrefix: parsed.FIRESTORE_COLLECTION_PREFIX,
+    firebaseStoragePrefix: parsed.FIREBASE_STORAGE_PREFIX,
     databaseUrl: parsed.DATABASE_URL,
     dbPoolMax: parsed.DB_POOL_MAX,
     dbIdleTimeoutMs: parsed.DB_IDLE_TIMEOUT_MS,
     dbConnectionTimeoutMs: parsed.DB_CONNECTION_TIMEOUT_MS,
     dbStatementTimeoutMs: parsed.DB_STATEMENT_TIMEOUT_MS,
     supabaseUrl: baseUrl,
-    supabaseJwtIssuer: parsed.SUPABASE_JWT_ISSUER ?? `${baseUrl}/auth/v1`,
-    supabaseJwksUrl: parsed.SUPABASE_JWKS_URL ?? `${baseUrl}/auth/v1/.well-known/jwks.json`,
+    supabaseJwtIssuer: parsed.SUPABASE_JWT_ISSUER ?? (baseUrl ? `${baseUrl}/auth/v1` : 'https://localhost/auth/v1'),
+    supabaseJwksUrl: parsed.SUPABASE_JWKS_URL ?? (baseUrl ? `${baseUrl}/auth/v1/.well-known/jwks.json` : 'https://localhost/auth/v1/.well-known/jwks.json'),
     supabaseJwtAudience: parsed.SUPABASE_JWT_AUDIENCE,
     supabaseRequireEmailVerified: parsed.SUPABASE_REQUIRE_EMAIL_VERIFIED,
     freshAuthMaxAgeSeconds: parsed.FRESH_AUTH_MAX_AGE_SECONDS,
@@ -174,6 +215,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     aiProviderOrder: aiProviderOrder.length > 0 ? aiProviderOrder : [...AI_PROVIDER_NAMES],
     aiRequestTimeoutMs: parsed.AI_REQUEST_TIMEOUT_MS,
     aiMaxRetries: parsed.AI_MAX_RETRIES,
+    aiVertexEnabled: parsed.AI_VERTEX_ENABLED,
+    aiVertexProjectId:
+      parsed.AI_VERTEX_PROJECT_ID ??
+      parsed.FIREBASE_PROJECT_ID ??
+      (env['GOOGLE_CLOUD_PROJECT']?.trim() || undefined),
+    aiVertexLocation: parsed.AI_VERTEX_LOCATION,
+    aiVertexModel: parsed.AI_VERTEX_MODEL,
     aiGeminiEnabled: parsed.AI_GEMINI_ENABLED,
     aiGeminiApiKey: parsed.AI_GEMINI_API_KEY,
     aiGeminiModel: parsed.AI_GEMINI_MODEL,

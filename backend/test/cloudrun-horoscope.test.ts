@@ -21,6 +21,7 @@ describe('Cloud Run optimization, Cache-Control headers, and /v1/horoscope', () 
     assert.equal(CLOUD_RUN_POOL_DEFAULTS.idleTimeoutMillis, 10_000);
     assert.equal(CLOUD_RUN_POOL_DEFAULTS.connectionTimeoutMillis, 3_000);
 
+    assert.ok(config.databaseUrl);
     const pool = createDatabasePool({
       connectionString: config.databaseUrl
     });

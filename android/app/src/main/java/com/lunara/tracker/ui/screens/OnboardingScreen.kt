@@ -23,18 +23,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -46,11 +56,13 @@ import com.lunara.tracker.ui.components.LunaraBrandHeader
 import com.lunara.tracker.ui.components.LunaraMascot
 import com.lunara.tracker.ui.components.MascotMood
 import com.lunara.tracker.ui.theme.LunaraColors
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 private val OnboardingLanguages = listOf("English", "Hindi", "Spanish")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingScreen(
     submitting: Boolean,
@@ -75,6 +87,7 @@ fun OnboardingScreen(
     var cycleLengthInput by rememberSaveable { mutableStateOf("") }
     var inviteInput by rememberSaveable { mutableStateOf("") }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showBirthdayPicker by rememberSaveable { mutableStateOf(false) }
 
     fun buildProfile() = UserProfile(
         name = name.trim(),
@@ -162,6 +175,15 @@ fun OnboardingScreen(
                             value = birthdayIso, onValueChange = { birthdayIso = it; localError = null },
                             label = { Text("Birthday (YYYY-MM-DD)") }, placeholder = { Text("1996-05-14") },
                             singleLine = true,
+                            trailingIcon = {
+                                IconButton(onClick = { showBirthdayPicker = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        contentDescription = "Pick birthday from calendar",
+                                        tint = LunaraColors.IndigoNight
+                                    )
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = fieldColors
                         )
                         OutlinedTextField(
@@ -205,7 +227,27 @@ fun OnboardingScreen(
                     }
 
                     1 -> {
-                        Text("Your personal type", style = MaterialTheme.typography.headlineLarge, color = LunaraColors.IndigoDeep)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Your personal type",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = LunaraColors.IndigoDeep,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    quizTitle = ""
+                                    quizAnswersCsv = ""
+                                    step = 2
+                                }
+                            ) {
+                                Text("Skip", color = LunaraColors.IndigoNight)
+                            }
+                        }
                         PersonalityQuiz(
                             language = language,
                             finishLabel = "Continue",
@@ -215,7 +257,21 @@ fun OnboardingScreen(
                                 step = 2
                             }
                         )
-                        TextButton(onClick = { step = 0 }) { Text("Back", color = LunaraColors.InkSecondary) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = { step = 0 }) { Text("Back", color = LunaraColors.InkSecondary) }
+                            TextButton(
+                                onClick = {
+                                    quizTitle = ""
+                                    quizAnswersCsv = ""
+                                    step = 2
+                                }
+                            ) {
+                                Text("Skip for now", color = LunaraColors.IndigoNight)
+                            }
+                        }
                     }
 
                     else -> {
@@ -318,6 +374,54 @@ fun OnboardingScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showBirthdayPicker) {
+        val todayUtcMillis = remember(today) {
+            today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val initialSelectedMillis = remember(birthdayIso, showBirthdayPicker) {
+            runCatching { LocalDate.parse(birthdayIso.trim()) }
+                .getOrNull()
+                ?.takeIf { !it.isAfter(today) }
+                ?.atStartOfDay(ZoneOffset.UTC)
+                ?.toInstant()
+                ?.toEpochMilli()
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialSelectedMillis,
+            yearRange = 1920..today.year,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= todayUtcMillis
+                override fun isSelectableYear(year: Int): Boolean = year in 1920..today.year
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showBirthdayPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            birthdayIso = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                                .toString()
+                            localError = null
+                        }
+                        showBirthdayPicker = false
+                    }
+                ) {
+                    Text("OK", color = LunaraColors.IndigoNight)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBirthdayPicker = false }) {
+                    Text("Cancel", color = LunaraColors.InkSecondary)
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
         }
     }
 }

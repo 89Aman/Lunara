@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.model.AppPreferences
 import com.lunara.tracker.model.ExportInfo
 import com.lunara.tracker.ui.theme.LunaraColors
@@ -76,6 +77,8 @@ fun SettingsSheet(
     onExportDoctorPdf: () -> Unit = {},
     onOpenCosmos: () -> Unit = {},
     onOpenFeedback: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    checkingForUpdates: Boolean = false,
     onOpenLegal: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -266,6 +269,23 @@ fun SettingsSheet(
                         border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
                     ) {
                         Text("Report a Bug or Send Feedback", color = LunaraColors.IndigoDeep)
+                    }
+
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !checkingForUpdates,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, LunaraColors.OutlineSoft)
+                    ) {
+                        Text(
+                            text = if (checkingForUpdates) {
+                                "Checking for updates…"
+                            } else {
+                                "Check for updates (v${BuildConfig.VERSION_NAME})"
+                            },
+                            color = LunaraColors.IndigoDeep
+                        )
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

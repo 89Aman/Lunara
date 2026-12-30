@@ -3,51 +3,95 @@ import { GeminiProvider } from './ai/providers/gemini.js';
 import { GroqProvider } from './ai/providers/groq.js';
 import { OllamaProvider } from './ai/providers/ollama.js';
 import { OpenRouterProvider } from './ai/providers/openrouter.js';
+import { VertexAiProvider } from './ai/providers/vertex.js';
 import { buildApp } from './app.js';
-import { createSupabaseJwtVerifier } from './auth/jwt.js';
+import { createFirebaseTokenVerifier } from './auth/firebase-jwt.js';
+import { createSupabaseJwtVerifier, type TokenVerifier } from './auth/jwt.js';
 import { loadConfig } from './config.js';
+import { FirestoreTrackerRepository } from './db/firestore-repository.js';
 import { PgTrackerRepository } from './db/pg-repository.js';
 import { createDatabasePool } from './db/pool.js';
-import { SupabaseAuthAdminClient } from './services/auth-admin.js';
-import { SupabaseStorageClient } from './services/storage.js';
+import type { TrackerRepository } from './db/repository.js';
+import { initFirebaseServices } from './firebase/admin.js';
+import { SupabaseAuthAdminClient, type AuthAdminClient } from './services/auth-admin.js';
+import { FirebaseAuthAdminClient } from './services/firebase-auth-admin.js';
+import { FirebaseStorageClient } from './services/firebase-storage.js';
+import { SupabaseStorageClient, type StorageClient } from './services/storage.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
 
-  const pool = createDatabasePool({
-    connectionString: config.databaseUrl,
-    max: config.dbPoolMax,
-    idleTimeoutMillis: config.dbIdleTimeoutMs,
-    connectionTimeoutMillis: config.dbConnectionTimeoutMs,
-    statementTimeoutMillis: config.dbStatementTimeoutMs
-  });
+  let repository: TrackerRepository;
+  let tokenVerifier: TokenVerifier;
+  let storage: StorageClient | null = null;
+  let authAdmin: AuthAdminClient | null = null;
+  let closePool: (() => Promise<void>) | null = null;
 
-  const repository = new PgTrackerRepository(pool);
-  const tokenVerifier = createSupabaseJwtVerifier({
-    issuer: config.supabaseJwtIssuer,
-    audience: config.supabaseJwtAudience,
-    jwksUrl: config.supabaseJwksUrl,
-    requireEmailVerified: config.supabaseRequireEmailVerified
-  });
+  if (config.backendProvider === 'firebase') {
+    const firebase = initFirebaseServices({
+      projectId: config.firebaseProjectId,
+      storageBucket: config.firebaseStorageBucket
+    });
+    repository = new FirestoreTrackerRepository(firebase.db, config.firestoreCollectionPrefix);
+    tokenVerifier = createFirebaseTokenVerifier({
+      auth: firebase.auth,
+      requireEmailVerified: config.supabaseRequireEmailVerified
+    });
+    storage = config.firebaseStorageBucket
+      ? new FirebaseStorageClient({
+          storage: firebase.storage,
+          bucket: config.firebaseStorageBucket,
+          prefix: config.firebaseStoragePrefix
+        })
+      : null;
+    authAdmin = new FirebaseAuthAdminClient(firebase.auth);
+  } else {
+    if (!config.databaseUrl || !config.supabaseUrl) {
+      throw new Error('DATABASE_URL and SUPABASE_URL are required when BACKEND_PROVIDER=supabase');
+    }
 
-  const storage = config.supabaseServiceRoleKey
-    ? new SupabaseStorageClient({
-        supabaseUrl: config.supabaseUrl,
-        serviceRoleKey: config.supabaseServiceRoleKey,
-        bucket: config.exportBucket,
-        feedbackBucket: config.feedbackBucket
-      })
-    : null;
+    const pool = createDatabasePool({
+      connectionString: config.databaseUrl,
+      max: config.dbPoolMax,
+      idleTimeoutMillis: config.dbIdleTimeoutMs,
+      connectionTimeoutMillis: config.dbConnectionTimeoutMs,
+      statementTimeoutMillis: config.dbStatementTimeoutMs
+    });
+    closePool = () => pool.end();
 
-  const authAdmin = config.supabaseServiceRoleKey
-    ? new SupabaseAuthAdminClient({
-        supabaseUrl: config.supabaseUrl,
-        serviceRoleKey: config.supabaseServiceRoleKey
-      })
-    : null;
+    repository = new PgTrackerRepository(pool);
+    tokenVerifier = createSupabaseJwtVerifier({
+      issuer: config.supabaseJwtIssuer,
+      audience: config.supabaseJwtAudience,
+      jwksUrl: config.supabaseJwksUrl,
+      requireEmailVerified: config.supabaseRequireEmailVerified
+    });
+
+    storage = config.supabaseServiceRoleKey
+      ? new SupabaseStorageClient({
+          supabaseUrl: config.supabaseUrl,
+          serviceRoleKey: config.supabaseServiceRoleKey,
+          bucket: config.exportBucket,
+          feedbackBucket: config.feedbackBucket
+        })
+      : null;
+
+    authAdmin = config.supabaseServiceRoleKey
+      ? new SupabaseAuthAdminClient({
+          supabaseUrl: config.supabaseUrl,
+          serviceRoleKey: config.supabaseServiceRoleKey
+        })
+      : null;
+  }
 
   const aiProviderManager = new ProviderManager({
     providers: [
+      new VertexAiProvider({
+        projectId: config.aiVertexProjectId,
+        location: config.aiVertexLocation,
+        model: config.aiVertexModel,
+        enabled: config.aiVertexEnabled
+      }),
       new GeminiProvider({
         apiKey: config.aiGeminiApiKey,
         model: config.aiGeminiModel,
@@ -101,7 +145,9 @@ async function main(): Promise<void> {
     app.log.info({ signal }, 'Shutting down server');
     try {
       await app.close();
-      await pool.end();
+      if (closePool) {
+        await closePool();
+      }
       process.exit(0);
     } catch (error) {
       app.log.error({ err: error }, 'Error during shutdown');

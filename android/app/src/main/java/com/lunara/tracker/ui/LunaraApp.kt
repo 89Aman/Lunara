@@ -2,6 +2,13 @@ package com.lunara.tracker.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.lunara.tracker.BuildConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -316,16 +323,44 @@ fun LunaraApp(
                     hasPendingInvite = uiState.pendingInviteToken != null,
                     onGoogleSignIn = {
                         coroutineScope.launch {
-                            val oauthUrl = viewModel.prepareGoogleSignInUrl()
-                            if (!oauthUrl.startsWith("https://") && !oauthUrl.startsWith("http://")) {
+                            val webClientId = BuildConfig.FIREBASE_WEB_CLIENT_ID.ifBlank {
+                                val resId = context.resources.getIdentifier(
+                                    "default_web_client_id",
+                                    "string",
+                                    context.packageName
+                                )
+                                if (resId != 0) context.getString(resId) else ""
+                            }
+                            if (webClientId.isBlank()) {
                                 viewModel.reportAuthUiError("Sign-in is not configured in this build. Please update the app.")
                                 return@launch
                             }
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl)).apply {
-                                addCategory(Intent.CATEGORY_BROWSABLE)
-                            }
-                            runCatching { context.startActivity(intent) }.onFailure {
-                                viewModel.reportAuthUiError("Could not open browser for Google sign-in. Please try again.")
+                            val googleIdOption = GetGoogleIdOption.Builder()
+                                .setFilterByAuthorizedAccounts(false)
+                                .setServerClientId(webClientId)
+                                .build()
+                            val request = GetCredentialRequest.Builder()
+                                .addCredentialOption(googleIdOption)
+                                .build()
+                            val credentialManager = CredentialManager.create(context)
+                            runCatching {
+                                credentialManager.getCredential(context, request)
+                            }.onSuccess { result ->
+                                val credential = result.credential
+                                if (credential is CustomCredential &&
+                                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                                ) {
+                                    val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                                    viewModel.signInWithGoogleIdToken(googleCred.idToken)
+                                } else {
+                                    viewModel.reportAuthUiError("Unsupported Google sign-in credential.")
+                                }
+                            }.onFailure { error ->
+                                if (error !is GetCredentialCancellationException) {
+                                    viewModel.reportAuthUiError(
+                                        error.message ?: "Google sign-in failed. Please try again."
+                                    )
+                                }
                             }
                         }
                     }

@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.gms.google-services")
 }
 
 val localProps = Properties().apply {
@@ -23,15 +24,16 @@ fun configValue(key: String, defaultValue: String): String {
 fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
-val apiBaseUrl = configValue("LUNARA_API_BASE_URL", "http://10.0.2.2:8080")
+val apiBaseUrl = configValue("LUNARA_API_BASE_URL", "https://lunara-jyojckuuea-ew.a.run.app")
 val supabaseUrl = configValue("LUNARA_SUPABASE_URL", "http://10.0.2.2:8081")
 val supabaseAnonKey = configValue("LUNARA_SUPABASE_ANON_KEY", "local-dev-anon-key")
-val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara.app")
+val firebaseWebClientId = configValue("LUNARA_FIREBASE_WEB_CLIENT_ID", "")
+val appLinkHost = configValue("LUNARA_APP_LINK_HOST", "lunara-jyojckuuea-ew.a.run.app")
 val sentryDsn = configValue("LUNARA_SENTRY_DSN", "")
 val updateRepo = configValue("LUNARA_UPDATE_REPO", "89Aman/Lunara")
 
-val ciVersionCode = configValue("LUNARA_VERSION_CODE", "7").toIntOrNull() ?: 7
-val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.0.1")
+val ciVersionCode = configValue("LUNARA_VERSION_CODE", "8").toIntOrNull() ?: 8
+val ciVersionName = configValue("LUNARA_VERSION_NAME", "2.1.0")
 
 val releaseKeystorePath = configValue("LUNARA_KEYSTORE_PATH", "")
 val releaseKeystorePassword = configValue("LUNARA_KEYSTORE_PASSWORD", "")
@@ -60,6 +62,7 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"${escapeBuildConfig(apiBaseUrl)}\"")
         buildConfigField("String", "SUPABASE_URL", "\"${escapeBuildConfig(supabaseUrl)}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${escapeBuildConfig(supabaseAnonKey)}\"")
+        buildConfigField("String", "FIREBASE_WEB_CLIENT_ID", "\"${escapeBuildConfig(firebaseWebClientId)}\"")
         buildConfigField("String", "APP_LINK_HOST", "\"${escapeBuildConfig(appLinkHost)}\"")
         buildConfigField("String", "SENTRY_DSN", "\"${escapeBuildConfig(sentryDsn)}\"")
         buildConfigField("String", "UPDATE_REPO", "\"${escapeBuildConfig(updateRepo)}\"")
@@ -137,6 +140,12 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.sentry:sentry-android:7.22.0")
+
+    implementation(platform("com.google.firebase:firebase-bom:33.12.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

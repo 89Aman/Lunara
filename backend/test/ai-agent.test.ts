@@ -88,7 +88,7 @@ describe('AI backend: Lumi safety, ProviderManager, ChatSessionStore, and /v1/ch
       SUPABASE_URL: 'https://test.supabase.co'
     });
 
-    assert.deepEqual(cfg.aiProviderOrder, ['gemini', 'openrouter', 'groq', 'ollama']);
+    assert.deepEqual(cfg.aiProviderOrder, ['vertex', 'gemini', 'openrouter', 'groq', 'ollama']);
     assert.equal(cfg.aiRequestTimeoutMs, 12000);
     assert.equal(cfg.aiMaxRetries, 1);
     assert.equal(cfg.aiGeminiApiKey, undefined);

@@ -1,0 +1,76 @@
+{
+  "project_info": {
+    "project_number": "815593599361",
+    "project_id": "personal-use-d8775",
+    "storage_bucket": "personal-use-d8775.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:815593599361:android:5ee00cd6e3fedadb4b3880",
+        "android_client_info": {
+          "package_name": "com.lunara.tracker"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "815593599361-8qmcosc59er76oafvb8uudsmgsra00rv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDAjyvupuMyRW5hCPQOG7Hx67Agr0_ZjOY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "815593599361-8qmcosc59er76oafvb8uudsmgsra00rv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:815593599361:android:e0f7ba9568cf4c7a4b3880",
+        "android_client_info": {
+          "package_name": "com.moneflect.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "815593599361-6gaq5isvo2cooi9aee218vu4p3i2c6t3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.moneflect.app",
+            "certificate_hash": "fb2a6c71071b687f5c1f0faa45f7621bffa5aaa9"
+          }
+        },
+        {
+          "client_id": "815593599361-8qmcosc59er76oafvb8uudsmgsra00rv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDAjyvupuMyRW5hCPQOG7Hx67Agr0_ZjOY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "815593599361-8qmcosc59er76oafvb8uudsmgsra00rv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

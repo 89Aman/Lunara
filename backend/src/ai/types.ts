@@ -1,4 +1,4 @@
-export const AI_PROVIDER_NAMES = ['gemini', 'openrouter', 'groq', 'ollama'] as const;
+export const AI_PROVIDER_NAMES = ['vertex', 'gemini', 'openrouter', 'groq', 'ollama'] as const;
 export type ProviderName = (typeof AI_PROVIDER_NAMES)[number];
 
 export type ChatRole = 'user' | 'assistant';

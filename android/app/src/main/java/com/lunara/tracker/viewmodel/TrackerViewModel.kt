@@ -11,12 +11,12 @@ import com.lunara.tracker.data.AccountDeleteStatus
 import com.lunara.tracker.data.ApiResult
 import com.lunara.tracker.data.AppLockManager
 import com.lunara.tracker.data.AuthResult
+import com.lunara.tracker.data.FirebaseAuthClient
 import com.lunara.tracker.data.HoroscopeClient
 import com.lunara.tracker.data.HoroscopeResult
 import com.lunara.tracker.data.LunaraApiClient
 import com.lunara.tracker.data.LunaraErrorReporter
 import com.lunara.tracker.data.SessionStore
-import com.lunara.tracker.data.SupabaseAuthClient
 import com.lunara.tracker.domain.CosmicEngine
 import com.lunara.tracker.domain.CosmicReading
 import com.lunara.tracker.domain.CycleForecastEngine
@@ -171,10 +171,7 @@ data class TrackerUiState(
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sessionStore = SessionStore(application.applicationContext)
-    private val authClient = SupabaseAuthClient(
-        supabaseUrl = BuildConfig.SUPABASE_URL,
-        supabaseAnonKey = BuildConfig.SUPABASE_ANON_KEY
-    )
+    private val authClient = FirebaseAuthClient()
     private val apiClient = LunaraApiClient(apiBaseUrl = BuildConfig.API_BASE_URL)
     private val horoscopeClient = HoroscopeClient()
     private var liveHoroscope: CachedHoroscope? = null
@@ -318,7 +315,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     fun handleIncomingUri(uri: Uri?) {
         if (uri == null) return
         if (uri.scheme == "lunara" && uri.host == "auth") {
-            handleAuthCallback(uri)
             return
         }
         val token = extractInviteToken(uri) ?: return
@@ -328,51 +324,10 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    suspend fun prepareGoogleSignInUrl(): String {
-        val (verifier, challenge) = authClient.generatePkcePair()
-        sessionStore.savePkceVerifier(verifier)
-        _uiState.update { it.copy(authError = null) }
-        return authClient.buildGoogleOAuthUrl(challenge)
-    }
-
-    private fun handleAuthCallback(uri: Uri) {
-        val fragmentParams = parseQueryParams(uri.fragment)
-        val errorDesc = uri.getQueryParameter("error_description")
-            ?: fragmentParams["error_description"]
-            ?: uri.getQueryParameter("error")
-            ?: fragmentParams["error"]
-        if (!errorDesc.isNullOrBlank()) {
-            _uiState.update {
-                it.copy(
-                    authLoading = false,
-                    authStep = AuthStep.ENTER_EMAIL,
-                    authError = errorDesc.replace('+', ' ')
-                )
-            }
-            return
-        }
-
-        val code = uri.getQueryParameter("code") ?: fragmentParams["code"]
-        val accessToken = fragmentParams["access_token"] ?: uri.getQueryParameter("access_token")
-        val refreshToken = fragmentParams["refresh_token"] ?: uri.getQueryParameter("refresh_token") ?: ""
-        val expiresIn = (fragmentParams["expires_in"] ?: uri.getQueryParameter("expires_in"))?.toLongOrNull() ?: 3600L
-
+    fun signInWithGoogleIdToken(idToken: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(authLoading = true, authError = null) }
-            val res: AuthResult<AuthSession> = when {
-                !code.isNullOrBlank() -> {
-                    val verifier = sessionStore.consumePkceVerifier()
-                    if (verifier.isNullOrBlank()) {
-                        AuthResult.Failure("Sign-in session expired. Please try Google sign-in again.")
-                    } else {
-                        authClient.exchangePkceCode(code, verifier)
-                    }
-                }
-                !accessToken.isNullOrBlank() -> authClient.completeImplicitSession(accessToken, refreshToken, expiresIn)
-                else -> AuthResult.Failure("Missing sign-in credentials in callback.")
-            }
-
-            when (res) {
+            when (val res = authClient.signInWithGoogleIdToken(idToken)) {
                 is AuthResult.Success -> {
                     sessionStore.saveSession(res.value)
                     _uiState.update {
@@ -398,17 +353,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-    }
-
-    private fun parseQueryParams(raw: String?): Map<String, String> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return raw.split("&").mapNotNull { pair ->
-            val idx = pair.indexOf('=')
-            if (idx <= 0) return@mapNotNull null
-            val k = Uri.decode(pair.substring(0, idx))
-            val v = Uri.decode(pair.substring(idx + 1))
-            k to v
-        }.toMap()
     }
 
     private fun restoreSession() {
@@ -469,9 +413,8 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun ensureFreshSession(current: AuthSession): AuthSession? {
         val now = Instant.now().epochSecond
         if (!current.isExpired(now)) return current
-        if (current.refreshToken.isBlank()) return null
 
-        return when (val refreshed = authClient.refreshSession(current.refreshToken)) {
+        return when (val refreshed = authClient.refreshCurrentSession(forceRefresh = true)) {
             is AuthResult.Success -> {
                 val updated = refreshed.value.copy(
                     email = refreshed.value.email.ifBlank { current.email }
@@ -495,18 +438,14 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
         val first = block(valid.accessToken)
         if (first is ApiResult.Unauthorized && first.code != "REAUTHENTICATION_REQUIRED") {
-            val refreshed = if (valid.refreshToken.isNotBlank()) {
-                when (val r = authClient.refreshSession(valid.refreshToken)) {
-                    is AuthResult.Success -> {
-                        val updated = r.value.copy(email = r.value.email.ifBlank { valid.email })
-                        sessionStore.saveSession(updated)
-                        _uiState.update { it.copy(session = updated) }
-                        updated
-                    }
-                    is AuthResult.Failure -> null
+            val refreshed = when (val r = authClient.refreshCurrentSession(forceRefresh = true)) {
+                is AuthResult.Success -> {
+                    val updated = r.value.copy(email = r.value.email.ifBlank { valid.email })
+                    sessionStore.saveSession(updated)
+                    _uiState.update { it.copy(session = updated) }
+                    updated
                 }
-            } else {
-                null
+                is AuthResult.Failure -> null
             }
             if (refreshed != null) {
                 return block(refreshed.accessToken)
@@ -518,15 +457,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
     fun signOut() {
         viewModelScope.launch {
-            val token = _uiState.value.session?.accessToken
-            if (!token.isNullOrBlank()) {
-                authClient.signOut(token)
-            }
+            authClient.signOut()
             forceSignOut(null)
         }
     }
 
     private suspend fun forceSignOut(reason: String?) {
+        authClient.signOut()
         sessionStore.clearAll()
         appLockConfig = AppLockConfig()
         lastLumiUserPrompt = null
