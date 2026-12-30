@@ -763,6 +763,18 @@ export async function registerV1Routes(
     });
   });
 
+  // GET /v1/shared - List active shares where the authenticated user is the partner.
+  app.get('/shared', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const partnerId = request.authUser!.userId;
+    const result = await deps.repository.listPartnerShares(partnerId);
+    if (result.status === 'deletion_pending') {
+      return sendError(reply, 403, 'ACCOUNT_DELETION_PENDING', 'Account deletion is in progress');
+    }
+
+    return reply.code(200).send({ shares: result.shares });
+  });
+
   // GET /v1/shared/:id - Partner view projecting only permitted fields in one transaction.
   app.get('/shared/:id', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

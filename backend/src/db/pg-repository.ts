@@ -987,6 +987,29 @@ export class PgTrackerRepository implements TrackerRepository {
     });
   }
 
+  async listPartnerShares(
+    partnerId: string
+  ): Promise<{ status: 'ok'; shares: ShareRecord[] } | { status: 'deletion_pending' }> {
+    return this.withTransaction(async (client) => {
+      if (await this.isDeletionPendingClient(client, partnerId)) {
+        return { status: 'deletion_pending' };
+      }
+
+      const res = await client.query<ShareRow>(
+        `SELECT s.id, s.owner_id, s.partner_id, s.expires_at, s.show_window, s.show_care, s.support_request, s.revoked_at
+         FROM tracker.shares s
+         WHERE s.partner_id = $1
+           AND s.revoked_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM tracker.deletions d WHERE d.owner_id = s.owner_id
+           )
+         ORDER BY s.expires_at DESC`,
+        [partnerId]
+      );
+      return { status: 'ok', shares: res.rows.map(mapShareRow) };
+    });
+  }
+
   async redeemShare(input: {
     partnerId: string;
     inviteDigest: Buffer;
@@ -1119,25 +1142,43 @@ export class PgTrackerRepository implements TrackerRepository {
       }
 
       let forecast = null;
+      let periods: Array<{ startsOn: string; endsOn: string | null }> = [];
+      let usualCycleLength: number | null = null;
+      let medianCycleLength: number | null = null;
+      let irregularMode = false;
+
       if (share.show_window) {
-        const startsRes = await client.query<{ starts_on: string }>(
-          `SELECT starts_on::text AS starts_on
+        const periodsRes = await client.query<{ starts_on: string; ends_on: string | null }>(
+          `SELECT starts_on::text AS starts_on, ends_on::text AS ends_on
            FROM tracker.periods
            WHERE owner_id = $1 AND NOT deleted
            ORDER BY starts_on DESC
-           LIMIT $2`,
-          [share.owner_id, FORECAST_MAX_STARTS]
+           LIMIT 24`,
+          [share.owner_id]
         );
-        const profileRes = await client.query<{ usual_cycle_length: number | null }>(
-          `SELECT usual_cycle_length
+        periods = periodsRes.rows.map((r) => ({
+          startsOn: r.starts_on,
+          endsOn: r.ends_on
+        }));
+
+        const profileRes = await client.query<{
+          usual_cycle_length: number | null;
+          irregular_mode: boolean;
+        }>(
+          `SELECT usual_cycle_length, irregular_mode
            FROM tracker.profiles
            WHERE owner_id = $1`,
           [share.owner_id]
         );
+        usualCycleLength = profileRes.rows[0]?.usual_cycle_length ?? null;
+        irregularMode = profileRes.rows[0]?.irregular_mode ?? false;
+
         const ownerForecast = computeForecast(
-          startsRes.rows.map((r) => r.starts_on),
-          profileRes.rows[0]?.usual_cycle_length ?? null
+          periods.slice(0, FORECAST_MAX_STARTS).map((p) => p.startsOn),
+          usualCycleLength
         );
+        medianCycleLength =
+          ownerForecast.status === 'ready' ? ownerForecast.medianIntervalDays : null;
         forecast = toPartnerForecast(ownerForecast);
       }
 
@@ -1146,7 +1187,11 @@ export class PgTrackerRepository implements TrackerRepository {
         view: {
           id: share.id,
           forecast,
-          supportRequest: share.support_request
+          supportRequest: share.support_request,
+          periods,
+          usualCycleLength,
+          medianCycleLength,
+          irregularMode
         }
       };
     });

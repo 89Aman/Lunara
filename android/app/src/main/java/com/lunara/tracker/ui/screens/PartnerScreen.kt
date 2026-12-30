@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,9 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -57,24 +62,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lunara.tracker.BuildConfig
 import com.lunara.tracker.domain.CycleForecastEngine
 import com.lunara.tracker.model.CareProduct
 import com.lunara.tracker.model.PartnerForecast
 import com.lunara.tracker.model.ShareRecord
+import com.lunara.tracker.model.SharedView
 import com.lunara.tracker.ui.theme.LunaraColors
 import com.lunara.tracker.ui.theme.rememberLunaraLayout
 import com.lunara.tracker.viewmodel.TrackerUiState
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val PartnerDateFormatter: DateTimeFormatter =
@@ -112,8 +125,8 @@ fun PartnerScreen(
         mutableStateOf(if (uiState.activePartnerShareId != null) 1 else 0)
     }
 
-    // Privacy-first defaults: all options start OFF.
-    var showWindow by rememberSaveable { mutableStateOf(false) }
+    // Privacy-first defaults: period calendar/window starts ON so partners see the cycle view; optional note/care start OFF.
+    var showWindow by rememberSaveable { mutableStateOf(true) }
     var includeSupportRequest by rememberSaveable { mutableStateOf(false) }
     var supportRequestDraft by rememberSaveable { mutableStateOf("") }
     var showCare by rememberSaveable { mutableStateOf(false) }
@@ -186,7 +199,7 @@ fun PartnerScreen(
                                 onInviteCopied()
                             },
                             onShareInvite = {
-                                val inviteUrl = "lunara://invite?token=$inviteToken"
+                                val inviteUrl = "https://${BuildConfig.APP_LINK_HOST}/invite?token=$inviteToken"
                                 val shareMessage =
                                     "Join me on Lunara (expires in 24h):\n$inviteUrl\n\nOr paste this invite code in the Lunara app:\n$inviteToken"
                                 shareText(context, shareMessage)
@@ -224,8 +237,8 @@ fun PartnerScreen(
                             }
 
                             ShareToggleRow(
-                                title = "Next period forecast",
-                                subtitle = "Estimated start date only. Past dates stay private.",
+                                title = "Period calendar & forecast",
+                                subtitle = "Past, current, and predicted future period dates on a calendar.",
                                 checked = showWindow,
                                 onCheckedChange = { showWindow = it }
                             )
@@ -503,20 +516,11 @@ fun PartnerScreen(
                                 }
                             } else {
                                 val shared = uiState.partnerSharedView
-                                if (shared.forecast != null) {
+                                if (shared.forecast != null || shared.periods.isNotEmpty()) {
                                     HorizontalDivider(color = LunaraColors.OutlineSoft)
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = "Estimated next period",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = LunaraColors.IndigoDeep
-                                        )
-                                        Text(
-                                            text = formatPartnerForecastSummary(shared.forecast),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = LunaraColors.InkPrimary
-                                        )
-                                    }
+                                    PartnerCycleSummarySection(shared = shared, today = uiState.today)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    PartnerCycleCalendarCard(shared = shared, today = uiState.today)
                                 }
 
                                 if (!shared.supportRequest.isNullOrBlank()) {
@@ -1081,4 +1085,319 @@ private fun openExternalUrl(context: Context, url: String) {
         addCategory(Intent.CATEGORY_BROWSABLE)
     }
     runCatching { context.startActivity(intent) }
+}
+
+private val PartnerMonthFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+private val PartnerDayHeaders = listOf("S", "M", "T", "W", "T", "F", "S")
+
+@Composable
+private fun PartnerCycleSummarySection(
+    shared: SharedView,
+    today: LocalDate
+) {
+    val parsedRanges = remember(shared.periods) {
+        shared.periods.mapNotNull { range ->
+            val start = runCatching { LocalDate.parse(range.startsOn) }.getOrNull() ?: return@mapNotNull null
+            val end = range.endsOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: start.plusDays(4)
+            start to if (end.isBefore(start)) start else end
+        }.sortedByDescending { it.first }
+    }
+
+    val activePeriod = parsedRanges.firstOrNull { (s, e) -> !today.isBefore(s) && !today.isAfter(e) }
+    val latestStart = parsedRanges.firstOrNull()?.first
+    val predictedStart = shared.forecast?.predictedStartOn?.let {
+        runCatching { LocalDate.parse(it) }.getOrNull()
+    }
+    val cycleLen = shared.medianCycleLength ?: shared.usualCycleLength
+
+    val statusText = when {
+        activePeriod != null -> {
+            val dayNum = ChronoUnit.DAYS.between(activePeriod.first, today).toInt() + 1
+            "Period active · Day $dayNum"
+        }
+        predictedStart != null && !predictedStart.isBefore(today) -> {
+            val daysUntil = ChronoUnit.DAYS.between(today, predictedStart).toInt()
+            if (daysUntil == 0) "Next period estimated today" else "Next period in $daysUntil days"
+        }
+        latestStart != null && !latestStart.isAfter(today) -> {
+            val cycleDay = ChronoUnit.DAYS.between(latestStart, today).toInt() + 1
+            "Cycle day $cycleDay"
+        }
+        else -> "Cycle tracking active"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Cycle overview",
+            style = MaterialTheme.typography.labelMedium,
+            color = LunaraColors.IndigoDeep
+        )
+        Surface(
+            color = LunaraColors.SurfaceSubtle,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LunaraColors.IndigoDeep
+                )
+                shared.forecast?.let { forecast ->
+                    Text(
+                        text = formatPartnerForecastSummary(forecast),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LunaraColors.InkPrimary
+                    )
+                }
+                val cycleMeta = buildList {
+                    if (cycleLen != null) add("Typical cycle: ~$cycleLen days")
+                    if (shared.irregularMode) add("Irregular cycle mode")
+                }
+                if (cycleMeta.isNotEmpty()) {
+                    Text(
+                        text = cycleMeta.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LunaraColors.InkSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartnerCycleCalendarCard(
+    shared: SharedView,
+    today: LocalDate
+) {
+    var displayedMonth by rememberSaveable { mutableStateOf(YearMonth.from(today)) }
+
+    val loggedRanges = remember(shared.periods) {
+        shared.periods.mapNotNull { range ->
+            val start = runCatching { LocalDate.parse(range.startsOn) }.getOrNull() ?: return@mapNotNull null
+            val end = range.endsOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: start.plusDays(4)
+            start to if (end.isBefore(start)) start else end
+        }
+    }
+
+    val cycleLen = (shared.medianCycleLength ?: shared.usualCycleLength ?: 28).coerceIn(15, 90)
+    val predictedStarts = remember(shared.forecast?.predictedStartOn, cycleLen, displayedMonth) {
+        val base = shared.forecast?.predictedStartOn?.let {
+            runCatching { LocalDate.parse(it) }.getOrNull()
+        } ?: return@remember emptyList<LocalDate>()
+        val monthEnd = displayedMonth.atEndOfMonth()
+        val starts = mutableListOf<LocalDate>()
+        var cursor = base
+        var steps = 0
+        while (!cursor.isAfter(monthEnd) && steps < 24) {
+            starts.add(cursor)
+            cursor = cursor.plusDays(cycleLen.toLong())
+            steps += 1
+        }
+        starts
+    }
+
+    val windowStart = shared.forecast?.windowStartOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val windowEnd = shared.forecast?.windowEndOn?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+    Surface(
+        color = Color.White,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, LunaraColors.OutlineSoft),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { displayedMonth = displayedMonth.minusMonths(1) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronLeft,
+                        contentDescription = "Previous month",
+                        tint = LunaraColors.IndigoDeep
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = displayedMonth.format(PartnerMonthFormatter),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = LunaraColors.IndigoDeep
+                    )
+                    if (displayedMonth != YearMonth.from(today)) {
+                        TextButton(
+                            onClick = { displayedMonth = YearMonth.from(today) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("Today", style = MaterialTheme.typography.labelMedium, color = LunaraColors.IndigoNight)
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = { displayedMonth = displayedMonth.plusMonths(1) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = "Next month",
+                        tint = LunaraColors.IndigoDeep
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                PartnerDayHeaders.forEach { header ->
+                    Text(
+                        text = header,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LunaraColors.InkMuted
+                    )
+                }
+            }
+
+            val firstOfMonth = displayedMonth.atDay(1)
+            val leadingEmpty = firstOfMonth.dayOfWeek.value % 7
+            val daysInMonth = displayedMonth.lengthOfMonth()
+            val totalCells = ((leadingEmpty + daysInMonth + 6) / 7) * 7
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (rowStart in 0 until totalCells step 7) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        for (offset in 0 until 7) {
+                            val cellIndex = rowStart + offset
+                            val dayNum = cellIndex - leadingEmpty + 1
+                            if (dayNum < 1 || dayNum > daysInMonth) {
+                                Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                            } else {
+                                val date = displayedMonth.atDay(dayNum)
+                                val isLogged = loggedRanges.any { (s, e) -> !date.isBefore(s) && !date.isAfter(e) }
+                                val isPredicted = !isLogged && predictedStarts.any { s ->
+                                    !date.isBefore(s) && !date.isAfter(s.plusDays(4))
+                                }
+                                val isWindow = !isLogged && !isPredicted &&
+                                    windowStart != null && windowEnd != null &&
+                                    !date.isBefore(windowStart) && !date.isAfter(windowEnd)
+                                val isToday = date == today
+
+                                val bgColor = when {
+                                    isLogged -> LunaraColors.PeriodRose
+                                    isPredicted -> LunaraColors.PeriodRose.copy(alpha = 0.14f)
+                                    isWindow -> LunaraColors.CareSage.copy(alpha = 0.14f)
+                                    else -> Color.Transparent
+                                }
+                                val textColor = when {
+                                    isLogged -> Color.White
+                                    isPredicted -> LunaraColors.PeriodRose
+                                    isToday -> LunaraColors.IndigoDeep
+                                    else -> LunaraColors.InkPrimary
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .clip(CircleShape)
+                                        .background(bgColor)
+                                        .then(
+                                            if (isPredicted) {
+                                                Modifier.drawBehind {
+                                                    drawCircle(
+                                                        color = LunaraColors.PeriodRose.copy(alpha = 0.65f),
+                                                        style = Stroke(
+                                                            width = 1.5.dp.toPx(),
+                                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                                                        )
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .then(
+                                            if (isToday) {
+                                                Modifier.border(1.5.dp, LunaraColors.IndigoNight, CircleShape)
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = dayNum.toString(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isToday || isLogged) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = textColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PartnerLegendItem(color = LunaraColors.PeriodRose, label = "Period")
+                PartnerLegendItem(color = LunaraColors.PeriodRose.copy(alpha = 0.14f), label = "Predicted", borderColor = LunaraColors.PeriodRose)
+                PartnerLegendItem(color = Color.Transparent, label = "Today", borderColor = LunaraColors.IndigoNight)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartnerLegendItem(
+    color: Color,
+    label: String,
+    borderColor: Color? = null
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(color)
+                .then(
+                    if (borderColor != null) Modifier.border(1.dp, borderColor, CircleShape) else Modifier
+                )
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = LunaraColors.InkSecondary
+        )
+    }
 }

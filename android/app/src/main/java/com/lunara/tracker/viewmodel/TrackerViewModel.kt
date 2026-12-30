@@ -567,6 +567,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(syncLoading = false, isRefreshing = false, initialSyncSkeleton = false, retryableError = retryErr) }
                 }
             }
+            loadActivePartnerShare()
         }
     }
 
@@ -1295,6 +1296,21 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun loadActivePartnerShare() {
+        viewModelScope.launch {
+            when (val res = withValidToken { apiClient.getPartnerShares(it) }) {
+                is ApiResult.Success -> {
+                    val activeShare = res.data.firstOrNull { it.isActive }
+                    if (activeShare != null && _uiState.value.activePartnerShareId == null) {
+                        _uiState.update { it.copy(activePartnerShareId = activeShare.id) }
+                        refreshPartnerView(activeShare.id)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
     fun refreshPartnerView(overrideShareId: String? = null) {
         val shareId = overrideShareId ?: _uiState.value.activePartnerShareId ?: return
         viewModelScope.launch {
@@ -1799,7 +1815,9 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
                     extractInviteToken(parsed)?.let { return it }
                 }
             }
-            return trimmed
+            val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val tokenLine = lines.lastOrNull { it.matches(Regex("""[A-Za-z0-9_-]{16,128}""")) }
+            return tokenLine ?: trimmed
         }
     }
 }

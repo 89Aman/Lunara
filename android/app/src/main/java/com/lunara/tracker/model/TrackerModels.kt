@@ -212,11 +212,22 @@ data class CarePreferences(
     val hiddenCategories: List<String> = emptyList()
 )
 
+@Immutable
+@Serializable
+data class SharedPeriodRange(
+    val startsOn: String,
+    val endsOn: String? = null
+)
+
 @Serializable
 data class SharedView(
     val id: String,
     val forecast: PartnerForecast? = null,
-    val supportRequest: String? = null
+    val supportRequest: String? = null,
+    val periods: List<SharedPeriodRange> = emptyList(),
+    val usualCycleLength: Int? = null,
+    val medianCycleLength: Int? = null,
+    val irregularMode: Boolean = false
 )
 
 @Serializable

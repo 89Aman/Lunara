@@ -9,6 +9,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.lunara.tracker.BuildConfig
+import com.lunara.tracker.R
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -324,12 +325,7 @@ fun LunaraApp(
                     onGoogleSignIn = {
                         coroutineScope.launch {
                             val webClientId = BuildConfig.FIREBASE_WEB_CLIENT_ID.ifBlank {
-                                val resId = context.resources.getIdentifier(
-                                    "default_web_client_id",
-                                    "string",
-                                    context.packageName
-                                )
-                                if (resId != 0) context.getString(resId) else ""
+                                context.getString(R.string.default_web_client_id)
                             }
                             if (webClientId.isBlank()) {
                                 viewModel.reportAuthUiError("Sign-in is not configured in this build. Please update the app.")

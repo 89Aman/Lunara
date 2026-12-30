@@ -235,4 +235,79 @@ describe('Sharing invites, redemption, projection, and revocation', () => {
 
     await ctx.app.close();
   });
+
+  it('lists active partner shares via GET /v1/shared and includes cycle ranges when showWindow is true', async () => {
+    const ctx = await createTestContext();
+    const ownerId = '77777777-7777-4777-8777-777777777777';
+    const partnerId = '88888888-8888-4888-8888-888888888888';
+    const ownerToken = await ctx.mintToken({ sub: ownerId });
+    const partnerToken = await ctx.mintToken({ sub: partnerId });
+
+    // Owner logs a period and sets usual cycle length.
+    await ctx.app.inject({
+      method: 'PUT',
+      url: '/v1/onboarding',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { usualCycleLength: 29, startDate: '2026-06-01' }
+    });
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/v1/shares',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { showWindow: true, showCare: false, supportRequest: 'Bring tea' }
+    });
+    assert.equal(created.statusCode, 201);
+    const { share, inviteToken } = created.json();
+
+    // Partner redeems invite.
+    const redeemRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/v1/shares/redeem',
+      headers: { authorization: `Bearer ${partnerToken}` },
+      payload: { token: inviteToken }
+    });
+    assert.equal(redeemRes.statusCode, 200);
+
+    // Partner lists active shares via GET /v1/shared.
+    const listRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/v1/shared',
+      headers: { authorization: `Bearer ${partnerToken}` }
+    });
+    assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.json().shares.length, 1);
+    assert.equal(listRes.json().shares[0].id, share.id);
+
+    // Partner reads enriched shared view.
+    const viewRes = await ctx.app.inject({
+      method: 'GET',
+      url: `/v1/shared/${share.id}`,
+      headers: { authorization: `Bearer ${partnerToken}` }
+    });
+    assert.equal(viewRes.statusCode, 200);
+    const shared = viewRes.json().shared;
+    assert.deepEqual(shared.periods, [{ startsOn: '2026-06-01', endsOn: null }]);
+    assert.equal(shared.usualCycleLength, 29);
+    assert.equal(shared.irregularMode, false);
+
+    // Disable showWindow -> periods omitted/empty.
+    await ctx.app.inject({
+      method: 'PATCH',
+      url: `/v1/shares/${share.id}`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { showWindow: false, showCare: false, supportRequest: 'Bring tea' }
+    });
+
+    const hiddenRes = await ctx.app.inject({
+      method: 'GET',
+      url: `/v1/shared/${share.id}`,
+      headers: { authorization: `Bearer ${partnerToken}` }
+    });
+    assert.equal(hiddenRes.statusCode, 200);
+    assert.deepEqual(hiddenRes.json().shared.periods, []);
+    assert.equal(hiddenRes.json().shared.forecast, null);
+
+    await ctx.app.close();
+  });
 });

@@ -127,6 +127,7 @@ export interface TrackerRepository {
   }): Promise<ShareCreateResult>;
 
   listOwnerShares(ownerId: string): Promise<{ status: 'ok'; shares: ShareRecord[] } | { status: 'deletion_pending' }>;
+  listPartnerShares(partnerId: string): Promise<{ status: 'ok'; shares: ShareRecord[] } | { status: 'deletion_pending' }>;
 
   redeemShare(input: {
     partnerId: string;

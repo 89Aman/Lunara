@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "815593599361-pphqo8oeq106aml0p1nfd2g9a7bl5mie.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.lunara.tracker",
+            "certificate_hash": "7287373b4d1f4903231d4082b46a0fd8fba76748"
+          }
+        },
+        {
           "client_id": "815593599361-8qmcosc59er76oafvb8uudsmgsra00rv.apps.googleusercontent.com",
           "client_type": 3
         }

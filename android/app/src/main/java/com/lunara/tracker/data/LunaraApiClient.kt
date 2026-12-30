@@ -300,6 +300,11 @@ class LunaraApiClient(
             json.decodeFromString<SharesResponseDto>(body).shares
         }
 
+    suspend fun getPartnerShares(accessToken: String): ApiResult<List<ShareRecord>> =
+        executeJson("GET", "/v1/shared", accessToken, null) { body ->
+            json.decodeFromString<SharesResponseDto>(body).shares
+        }
+
     suspend fun createShare(
         accessToken: String,
         showWindow: Boolean,

@@ -763,6 +763,40 @@ export class FirestoreTrackerRepository implements TrackerRepository {
     return { status: 'ok', shares: list };
   }
 
+  async listPartnerShares(
+    partnerId: string
+  ): Promise<{ status: 'ok'; shares: ShareRecord[] } | { status: 'deletion_pending' }> {
+    const [deletionSnap, sharesSnap] = await Promise.all([
+      this.deletionsCol().doc(partnerId).get(),
+      this.sharesCol().where('partnerId', '==', partnerId).get()
+    ]);
+
+    if (deletionSnap.exists) {
+      return { status: 'deletion_pending' };
+    }
+
+    const activeShares = sharesSnap.docs
+      .map((doc) => doc.data())
+      .filter((s) => s.revokedAt === null)
+      .sort((a, b) => b.expiresAt.localeCompare(a.expiresAt));
+
+    const uniqueOwnerIds = Array.from(new Set(activeShares.map((s) => s.ownerId)));
+    const ownerDeletions = await Promise.all(
+      uniqueOwnerIds.map(async (id) => ({
+        id,
+        deleted: (await this.deletionsCol().doc(id).get()).exists
+      }))
+    );
+    const deletedOwners = new Set(ownerDeletions.filter((o) => o.deleted).map((o) => o.id));
+
+    return {
+      status: 'ok',
+      shares: activeShares
+        .filter((s) => !deletedOwners.has(s.ownerId))
+        .map((s) => this.stripDigest(s))
+    };
+  }
+
   async redeemShare(input: {
     partnerId: string;
     inviteDigest: Buffer;
@@ -929,21 +963,36 @@ export class FirestoreTrackerRepository implements TrackerRepository {
     }
 
     let forecast = null;
+    let periods: Array<{ startsOn: LocalDate; endsOn: LocalDate | null }> = [];
+    let usualCycleLength: number | null = null;
+    let medianCycleLength: number | null = null;
+    let irregularMode = false;
+
     if (share.showWindow) {
       const [periodsSnap, profileSnap] = await Promise.all([
         this.periodsCol().where('ownerId', '==', share.ownerId).get(),
         this.profilesCol().doc(share.ownerId).get()
       ]);
 
-      const starts = periodsSnap.docs
+      const activePeriods = periodsSnap.docs
         .map((doc) => doc.data())
         .filter((p) => !p.deleted)
-        .map((p) => p.startsOn)
-        .sort((a, b) => compareLocalDates(b, a))
-        .slice(0, FORECAST_MAX_STARTS);
+        .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn));
 
-      const usualCycleLength = profileSnap.data()?.usualCycleLength ?? null;
-      forecast = toPartnerForecast(computeForecast(starts, usualCycleLength));
+      periods = activePeriods.slice(0, 24).map((p) => ({
+        startsOn: p.startsOn,
+        endsOn: p.endsOn
+      }));
+
+      const starts = activePeriods.slice(0, FORECAST_MAX_STARTS).map((p) => p.startsOn);
+      const profile = profileSnap.data();
+      usualCycleLength = profile?.usualCycleLength ?? null;
+      irregularMode = profile?.irregularMode ?? false;
+
+      const ownerForecast = computeForecast(starts, usualCycleLength);
+      medianCycleLength =
+        ownerForecast.status === 'ready' ? ownerForecast.medianIntervalDays : null;
+      forecast = toPartnerForecast(ownerForecast);
     }
 
     return {
@@ -951,7 +1000,11 @@ export class FirestoreTrackerRepository implements TrackerRepository {
       view: {
         id: share.id,
         forecast,
-        supportRequest: share.supportRequest
+        supportRequest: share.supportRequest,
+        periods,
+        usualCycleLength,
+        medianCycleLength,
+        irregularMode
       }
     };
   }

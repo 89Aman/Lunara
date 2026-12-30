@@ -105,10 +105,19 @@ export interface SharedCareResult {
   products: CareProduct[];
 }
 
+export interface SharedPeriodRange {
+  startsOn: LocalDate;
+  endsOn: LocalDate | null;
+}
+
 export interface SharedViewResult {
   id: string;
   forecast: PartnerForecast | null;
   supportRequest: string | null;
+  periods?: SharedPeriodRange[];
+  usualCycleLength?: number | null;
+  medianCycleLength?: number | null;
+  irregularMode?: boolean;
 }
 
 export interface DeletionRecord {

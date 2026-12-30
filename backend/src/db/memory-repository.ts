@@ -595,6 +595,26 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     return { status: 'ok', shares: list };
   }
 
+  async listPartnerShares(
+    partnerId: string
+  ): Promise<{ status: 'ok'; shares: ShareRecord[] } | { status: 'deletion_pending' }> {
+    if (this.deletions.has(partnerId)) {
+      return { status: 'deletion_pending' };
+    }
+
+    const list = Array.from(this.shares.values())
+      .filter(
+        (s) =>
+          s.partnerId === partnerId &&
+          s.revokedAt === null &&
+          !this.deletions.has(s.ownerId)
+      )
+      .sort((a, b) => b.expiresAt.localeCompare(a.expiresAt))
+      .map((s) => this.stripDigest(s));
+
+    return { status: 'ok', shares: list };
+  }
+
   async redeemShare(input: {
     partnerId: string;
     inviteDigest: Buffer;
@@ -694,15 +714,30 @@ export class InMemoryTrackerRepository implements TrackerRepository {
     }
 
     let forecast = null;
-    if (share.showWindow) {
-      const starts = Array.from(this.periods.values())
-        .filter((p) => p.ownerId === share.ownerId && !p.deleted)
-        .map((p) => p.startsOn)
-        .sort((a, b) => compareLocalDates(b, a))
-        .slice(0, FORECAST_MAX_STARTS);
+    let periods: Array<{ startsOn: LocalDate; endsOn: LocalDate | null }> = [];
+    let usualCycleLength: number | null = null;
+    let medianCycleLength: number | null = null;
+    let irregularMode = false;
 
-      const usualCycleLength = this.profiles.get(share.ownerId)?.usualCycleLength ?? null;
-      forecast = toPartnerForecast(computeForecast(starts, usualCycleLength));
+    if (share.showWindow) {
+      const activePeriods = Array.from(this.periods.values())
+        .filter((p) => p.ownerId === share.ownerId && !p.deleted)
+        .sort((a, b) => compareLocalDates(b.startsOn, a.startsOn));
+
+      periods = activePeriods.slice(0, 24).map((p) => ({
+        startsOn: p.startsOn,
+        endsOn: p.endsOn
+      }));
+
+      const starts = activePeriods.slice(0, FORECAST_MAX_STARTS).map((p) => p.startsOn);
+      const profile = this.profiles.get(share.ownerId);
+      usualCycleLength = profile?.usualCycleLength ?? null;
+      irregularMode = profile?.irregularMode ?? false;
+
+      const ownerForecast = computeForecast(starts, usualCycleLength);
+      medianCycleLength =
+        ownerForecast.status === 'ready' ? ownerForecast.medianIntervalDays : null;
+      forecast = toPartnerForecast(ownerForecast);
     }
 
     return {
@@ -710,7 +745,11 @@ export class InMemoryTrackerRepository implements TrackerRepository {
       view: {
         id: share.id,
         forecast,
-        supportRequest: share.supportRequest
+        supportRequest: share.supportRequest,
+        periods,
+        usualCycleLength,
+        medianCycleLength,
+        irregularMode
       }
     };
   }
